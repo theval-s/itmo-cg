@@ -54,11 +54,12 @@ elseif(APPLE)
     target_sources(itmo_cg PRIVATE
             game/platforms/macos/display_mac.cpp
             game/platforms/macos/metal_cpp.cpp
+            game/rhi/metal/metal_device.cpp
+            game/rhi/metal/metal_command_list.cpp
     )
     target_include_directories(itmo_cg PRIVATE external/metal-cpp-main external/metal-cpp-extensions)
     target_link_libraries(itmo_cg "-framework Foundation" "-framework AppKit"
                                   "-framework QuartzCore" "-framework Metal")
-    message(FATAL_ERROR "macOS/Metal not implemented yet")
 else()
     message(FATAL_ERROR "No support")
 endif()

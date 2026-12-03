@@ -5,6 +5,7 @@
 #pragma once
 
 #ifndef _WIN32
+#include <stddef.h>
 #include <win_types_shim.h>   // external/directxtk-simplemath on macos cmake
 #endif
 

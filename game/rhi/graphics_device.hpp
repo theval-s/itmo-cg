@@ -48,7 +48,7 @@ namespace val_cg::rhi {
         virtual int Height() const = 0;
     };
 
-    // Backend factory. `nativeWindowHandle` is an HWND on Windows, an NSWindow* on macOS.
+    // Backend factory. `nativeWindowHandle` is an HWND on Windows, a CA::MetalLayer* on macOS.
     std::unique_ptr<GraphicsDevice> CreateGraphicsDevice(void* nativeWindowHandle,
                                                          int width, int height);
 

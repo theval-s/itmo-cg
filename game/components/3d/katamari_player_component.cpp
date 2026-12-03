@@ -8,7 +8,9 @@
 #include "game.hpp"
 #include "consts.hpp"
 #include "utils/geometry_generator.hpp"
-#include <wincodec.h>
+#ifdef _WIN32
+#include <wincodec.h>   // TODO: replace WIC with the shared stb_image loader
+#endif
 #include <iostream>
 #include <filesystem>
 #include "Keys.h"
@@ -130,6 +132,11 @@ namespace val_cg {
 
     std::vector<float> TerrainComponent::TryLoadFromFile(const char* path, int& outRows, int& outCols) {
         // TODO: crossplatform — WIC decode; see METAL_PORT.md B.3 for the stb_image replacement.
+#ifndef _WIN32
+        // No loader on macOS until B.3; an empty result makes the ctor fall back to flat terrain.
+        (void)path; (void)outRows; (void)outCols;
+        return {};
+#else
         const std::wstring widePath = std::filesystem::path(path).wstring();
         HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         if (FAILED(coHr) && coHr != RPC_E_CHANGED_MODE)
@@ -174,6 +181,7 @@ namespace val_cg {
         decoder->Release();
         factory->Release();
         return heights;
+#endif
     }
 
     std::vector<float> TerrainComponent::ProceduralHeights(int rows, int cols) {

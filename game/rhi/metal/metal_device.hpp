@@ -1,0 +1,77 @@
+//
+// Metal backend — GraphicsDevice implementation.
+//
+#pragma once
+#include <memory>
+#include <vector>
+#include "../graphics_device.hpp"
+#include "metal_resources.hpp"
+#include "metal_command_list.hpp"
+
+// forward decls
+namespace CA  { class MetalLayer; }
+namespace MTL { class Device; class CommandQueue; }
+
+namespace val_cg::rhi::metal {
+
+    class MetalDevice : public GraphicsDevice {
+    public:
+        // `layer` is the display's CA::MetalLayer (Display::NativeHandle on macOS); non-owning.
+        MetalDevice(CA::MetalLayer* layer, int width, int height);
+        ~MetalDevice() override;   // releases the +1 references below
+
+        GpuBuffer*   CreateBuffer(const BufferDesc& desc, const void* initialData) override;
+        GpuShader*   CreateShader(const char* path, const char* entry, ShaderStage stage) override;
+        GpuPipeline* CreatePipeline(const PipelineDesc& desc) override;
+        GpuSampler*  CreateSampler(const SamplerDesc& desc) override;
+        GpuTexture*  CreateTexture(const TextureDesc& desc) override;
+        GpuTexture*  CreateTextureFromFile(const char* path) override;
+        GpuRenderTarget* CreateRenderTarget(const TextureDesc& desc, GpuTexture** outTexture) override;
+        GpuDepthTarget*  CreateDepthTarget(const TextureDesc& desc, GpuTexture** outTexture) override;
+
+        GpuRenderTarget* GetBackbuffer()   override { return &backbuffer; }
+        GpuDepthTarget*  GetDepthBuffer()  override { return &depthTarget; }
+        GpuTexture*      GetDepthTexture() override { return &depthTexture; }
+        void             Present()         override;
+
+        CommandList* GetCommandList() override { return commandList.get(); }
+
+        int Width()  const override { return width; }
+        int Height() const override { return height; }
+
+    private:
+        int width  = 0;
+        int height = 0;
+
+        CA::MetalLayer* layer = nullptr;  // owned by the display
+
+        // Created once in the constructor, live as long as the device. Both come from
+        // `new*`/`Create*` calls, so we own a +1 reference and release() them in the dtor.
+        MTL::Device*       device = nullptr;  // the GPU (≈ ID3D11Device)
+        MTL::CommandQueue* queue  = nullptr;
+
+        MetalRenderTarget backbuffer;
+        MetalDepthTarget  depthTarget;    // Depth32Float scene depth...
+        MetalTexture      depthTexture;   // ...and the same texture, sampleable
+
+        std::unique_ptr<MetalCommandList> commandList;
+
+        // Lifetime ownership of every created resource (same scheme as the D3D11 device).
+        std::vector<std::unique_ptr<GpuBuffer>>       buffers;
+        std::vector<std::unique_ptr<GpuShader>>       shaders;
+        std::vector<std::unique_ptr<GpuPipeline>>     pipelines;
+        std::vector<std::unique_ptr<GpuTexture>>      textures;
+        std::vector<std::unique_ptr<GpuRenderTarget>> renderTargets;
+        std::vector<std::unique_ptr<GpuDepthTarget>>  depthTargets;
+        std::vector<std::unique_ptr<GpuSampler>>      samplers;
+
+        // Store a new resource, return the non-owning pointer handed to components.
+        template <class T, class Base>
+        T* Own(std::vector<std::unique_ptr<Base>>& list) {
+            auto obj = std::make_unique<T>();
+            T* raw = obj.get();
+            list.push_back(std::move(obj));
+            return raw;
+        }
+    };
+}
