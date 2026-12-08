@@ -10,8 +10,7 @@
 namespace val_cg::rhi::metal {
 
     MetalDevice::MetalDevice(CA::MetalLayer* layer, int width, int height)
-        : width(width), height(height), layer(layer),
-          commandList(std::make_unique<MetalCommandList>()) {
+        : width(width), height(height), layer(layer) {
         device = MTL::CreateSystemDefaultDevice();
 
         if (!device)
@@ -30,6 +29,8 @@ namespace val_cg::rhi::metal {
         layer->setDisplaySyncEnabled(true);
         layer->setFramebufferOnly(true);
         // depth later on
+
+        commandList = std::make_unique<MetalCommandList>(queue, layer, &backbuffer);
     }
 
     MetalDevice::~MetalDevice() {
@@ -38,61 +39,43 @@ namespace val_cg::rhi::metal {
     }
 
     GpuBuffer* MetalDevice::CreateBuffer(const BufferDesc&, const void*) {
-        return Own<MetalBuffer>(buffers);
+        return Own<MetalBuffer>(buffers);                    // C.2 / C.7
     }
 
     GpuShader* MetalDevice::CreateShader(const char*, const char*, ShaderStage stage) {
-        auto* shader = Own<MetalShader>(shaders);            // + library-per-file cache
+        auto* shader = Own<MetalShader>(shaders);            // C.3 (+ library-per-file cache)
         shader->stage = stage;
         return shader;
     }
 
     GpuPipeline* MetalDevice::CreatePipeline(const PipelineDesc&) {
-        return Own<MetalPipeline>(pipelines);                // + pipeline-state cache
+        return Own<MetalPipeline>(pipelines);                // C.4 (+ pipeline-state cache)
     }
 
     GpuSampler* MetalDevice::CreateSampler(const SamplerDesc&) {
-        return Own<MetalSampler>(samplers);                  // + sampler cache
+        return Own<MetalSampler>(samplers);                  // E (+ sampler cache)
     }
 
     GpuTexture* MetalDevice::CreateTexture(const TextureDesc&) {
-        return Own<MetalTexture>(textures);
+        return Own<MetalTexture>(textures);                  // E
     }
 
     GpuTexture* MetalDevice::CreateTextureFromFile(const char*) {
-        return Own<MetalTexture>(textures);                  // needs an image loader
+        return Own<MetalTexture>(textures);                  // E, needs the B.3 image loader
     }
 
     GpuRenderTarget* MetalDevice::CreateRenderTarget(const TextureDesc&, GpuTexture** outTexture) {
-        if (outTexture) *outTexture = Own<MetalTexture>(textures);   // same MTL::Texture as the RT
+        if (outTexture) *outTexture = Own<MetalTexture>(textures);   // G: same MTL::Texture as the RT
         return Own<MetalRenderTarget>(renderTargets);
     }
 
     GpuDepthTarget* MetalDevice::CreateDepthTarget(const TextureDesc&, GpuTexture** outTexture) {
-        if (outTexture) *outTexture = Own<MetalTexture>(textures);   // same MTL::Texture as the DT
+        if (outTexture) *outTexture = Own<MetalTexture>(textures);   // F: same MTL::Texture as the DT
         return Own<MetalDepthTarget>(depthTargets);
     }
 
     void MetalDevice::Present() {
-        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
-
-        auto* rpd = MTL::RenderPassDescriptor::renderPassDescriptor();
-        auto* drawable = layer->nextDrawable();
-        auto* cmdBuf = queue->commandBuffer();
-
-        auto* main = rpd->colorAttachments()->object(0);
-        main->setTexture(drawable->texture());
-        main->setLoadAction(MTL::LoadActionClear);
-        main->setStoreAction(MTL::StoreAction::StoreActionStore);
-        main->setClearColor(MTL::ClearColor(0.5,1,0.5,1));
-
-        auto* enc = cmdBuf->renderCommandEncoder(rpd);
-        enc->endEncoding();
-
-        cmdBuf->presentDrawable(drawable);
-        cmdBuf->commit();
-
-        pool->release();
+        commandList->EndFrame();
     }
 
 }

@@ -1,24 +1,35 @@
 //
 // Metal backend — CommandList implementation.
-//
-// Stubs, not done yet
+// The real design (C.5/C.6) is
 // "cached state + lazily opened encoders": Set* calls only record state, the first
 // draw/dispatch opens the right encoder and replays it.
 //
 #pragma once
 #include "../command_list.hpp"
+#include "metal_resources.hpp"
+
+namespace NS  { class AutoreleasePool; }
+namespace CA  { class MetalLayer; class MetalDrawable; }
+namespace MTL { class CommandQueue; class CommandBuffer; class RenderCommandEncoder; }
 
 namespace val_cg::rhi::metal {
 
     class MetalCommandList : public CommandList {
     public:
-        // ---- Targets / clears ----
+        // All three are owned by the device and outlive the command list.
+        MetalCommandList(MTL::CommandQueue* queue, CA::MetalLayer* layer, MetalRenderTarget* backbuffer);
+
+        // Called by MetalDevice::Present: flush pending clears, end the open encoder,
+        // present the drawable, commit, drain the frame's autorelease pool.
+        void EndFrame();
+
+        // ---- Targets / clears (C.5) ----
         void SetRenderTargets(GpuRenderTarget* const* targets, int count, GpuDepthTarget* depth) override;
         void ClearRenderTarget(GpuRenderTarget* target, const float rgba[4]) override;
         void ClearDepth(GpuDepthTarget* depth, float value) override;
         void SetViewport(float x, float y, float width, float height) override;
 
-        // ---- Pipeline + bindings ----
+        // ---- Pipeline + bindings (C.4 / C.6) ----
         void SetPipeline(GpuPipeline* pipeline) override;
         void SetVertexBuffer(GpuBuffer* vb, unsigned stride) override;
         void SetIndexBuffer(GpuBuffer* ib, IndexFormat format) override;
@@ -27,12 +38,12 @@ namespace val_cg::rhi::metal {
         void SetSampler(ShaderStage stage, unsigned slot, GpuSampler* samp) override;
         void SetBufferSRV(ShaderStage stage, unsigned slot, GpuBuffer* buf) override;
 
-        // ---- Draws ----
+        // ---- Draws (C / D / H) ----
         void Draw(unsigned vertexCount, unsigned startVertex) override;
         void DrawIndexed(unsigned indexCount, unsigned startIndex, int baseVertex) override;
         void DrawIndexedInstancedIndirect(GpuBuffer* args, unsigned argsOffset) override;
 
-        // ---- Compute ----
+        // ---- Compute (H / I) ----
         void SetComputeShader(GpuShader* cs) override;
         void SetComputeUAV(unsigned slot, GpuBuffer* buf, unsigned initialCount) override;
         void Dispatch(unsigned groupsX, unsigned groupsY, unsigned groupsZ) override;
@@ -42,6 +53,39 @@ namespace val_cg::rhi::metal {
         // D3D11 hazard workarounds; stay no-ops on Metal (classic Metal tracks hazards).
         void UnbindTextures(ShaderStage stage, unsigned slot, int count) override;
         void UnbindComputeUAVs(unsigned slot, int count) override;
+
+    private:
+        // ---- Lifecycle helpers (step 2) ----
+        // Lazily starts the frame at the first command that needs the GPU: autorelease pool,
+        // command buffer, drawable (→ backbuffer->texture). No-op if the frame already started.
+        void BeginFrameIfNeeded();
+        // Opens a render encoder on the bound targets if none is open (load = Clear for
+        // targets with a pending clear, else Load), then replays cached state (viewport now;
+        // pipeline + bindings later).
+        void EnsureRenderEncoder();
+        // endEncoding() on the open encoder, if any.
+        void EndEncoder();
+        // Bound targets with a pending clear but no draw yet still have to be cleared:
+        // open + immediately end an encoder for them. Called before targets change and at EndFrame.
+        void FlushPendingClears();
+
+        // ---- Owned by the device ----
+        MTL::CommandQueue* queue      = nullptr;
+        CA::MetalLayer*    layer      = nullptr;
+        MetalRenderTarget* backbuffer = nullptr;
+
+        // ---- Per frame: valid between BeginFrameIfNeeded and EndFrame, all autoreleased ----
+        NS::AutoreleasePool*       framePool     = nullptr;  // this one is alloc'ed: +1, release() in EndFrame
+        MTL::CommandBuffer*        cmdBuf        = nullptr;
+        CA::MetalDrawable*         drawable      = nullptr;
+        MTL::RenderCommandEncoder* renderEncoder = nullptr;  // non-null = a render pass is open
+
+        // ---- Cached state (what D3D11 keeps inside the context for us) ----
+        static constexpr int MAX_COLOR_TARGETS = 4;
+        MetalRenderTarget* colorTargets[MAX_COLOR_TARGETS] = {};
+        int                numColorTargets = 0;
+        MetalDepthTarget*  depthTarget     = nullptr;
+        float              viewport[4]     = {};     // x, y, width, height; depth range is always 0..1
     };
 
 }

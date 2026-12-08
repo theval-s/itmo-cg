@@ -1,14 +1,151 @@
 //
-// Metal backend — CommandList implementation (STUBS).
+// Metal backend — CommandList implementation (STUBS, METAL_PORT.md B.5).
 //
 #include "metal_command_list.hpp"
+#include <Foundation/Foundation.hpp>
+#include <Metal/Metal.hpp>
+#include <QuartzCore/QuartzCore.hpp>
 
 namespace val_cg::rhi::metal {
 
-    void MetalCommandList::SetRenderTargets(GpuRenderTarget* const*, int, GpuDepthTarget*) {}
-    void MetalCommandList::ClearRenderTarget(GpuRenderTarget*, const float[4]) {}
-    void MetalCommandList::ClearDepth(GpuDepthTarget*, float) {}
-    void MetalCommandList::SetViewport(float, float, float, float) {}
+    MetalCommandList::MetalCommandList(MTL::CommandQueue* queue, CA::MetalLayer* layer,
+                                       MetalRenderTarget* backbuffer)
+        : queue(queue), layer(layer), backbuffer(backbuffer) {}
+
+    // ---------------------------------------------------------------- lifecycle (yours)
+
+    void MetalCommandList::BeginFrameIfNeeded() {
+        if (cmdBuf) return;
+
+        framePool = NS::AutoreleasePool::alloc()->init();
+        cmdBuf = queue->commandBuffer();
+        drawable = layer->nextDrawable();
+        if (!drawable) return;
+        backbuffer->texture = drawable->texture();
+    }
+
+    void MetalCommandList::EnsureRenderEncoder() {
+        if (renderEncoder) return;
+        BeginFrameIfNeeded();
+
+        bool needsEncoder = false;
+        auto* rpd = MTL::RenderPassDescriptor::renderPassDescriptor();
+        for (int i = 0; i < numColorTargets; i++)
+        {
+            auto rt = colorTargets[i];
+            if (!rt->texture) continue;
+            needsEncoder = true;
+            auto* colorSlot = rpd->colorAttachments()->object(i);
+            colorSlot->setTexture(rt->texture);
+            colorSlot->setLoadAction(rt->hasPendingClear ? MTL::LoadActionClear : MTL::LoadActionLoad);
+            colorSlot->setStoreAction(MTL::StoreAction::StoreActionStore);
+            colorSlot->setClearColor(MTL::ClearColor::Make(rt->clearColor[0], rt->clearColor[1],
+                                                        rt->clearColor[2], rt->clearColor[3]));
+            rt->hasPendingClear = false;
+        }
+        if (depthTarget && depthTarget->texture)
+        {
+            needsEncoder = true;
+            auto rt = depthTarget;
+            auto* depthDesc = rpd->depthAttachment();
+            depthDesc->setTexture(rt->texture);
+            depthDesc->setLoadAction(rt->hasPendingClear ? MTL::LoadActionClear : MTL::LoadActionLoad);
+            depthDesc->setStoreAction(MTL::StoreAction::StoreActionStore);
+            depthDesc->setClearDepth(rt->clearDepth);
+            rt->hasPendingClear = false;
+        }
+        if (!needsEncoder) return;
+        renderEncoder = cmdBuf->renderCommandEncoder(rpd);
+        renderEncoder->setViewport(MTL::Viewport(viewport[0], viewport[1], viewport[2], viewport[3], 0.0, 1.0));
+    }
+
+    void MetalCommandList::EndEncoder() {
+        if (!renderEncoder) return;
+
+        renderEncoder->endEncoding();
+        renderEncoder = nullptr;
+    }
+
+    void MetalCommandList::FlushPendingClears() {
+        for (int i = 0; i < numColorTargets; i++)
+        {
+            if (colorTargets[i]->hasPendingClear && colorTargets[i]->texture)
+            {
+                EnsureRenderEncoder();
+                EndEncoder();
+            }
+        }
+    }
+
+    void MetalCommandList::EndFrame() {
+        FlushPendingClears();
+        EndEncoder();
+
+        if (drawable)
+        {
+            cmdBuf->presentDrawable(drawable);
+            cmdBuf->commit();
+        }
+
+        if (framePool) framePool->release();
+        cmdBuf = nullptr;
+        drawable = nullptr;
+        backbuffer->texture = nullptr;
+        framePool = nullptr;
+    }
+
+    // ---------------------------------------------------------------- targets (yours)
+
+    void MetalCommandList::SetRenderTargets(GpuRenderTarget* const* targets, int count, GpuDepthTarget* depth) {
+        FlushPendingClears();
+        EndEncoder();
+
+        if (count > MAX_COLOR_TARGETS) throw std::runtime_error("Too many color targets");
+        for (int i = 0; i < count; i++)
+        {
+            colorTargets[i] = static_cast<MetalRenderTarget*>(targets[i]);
+        }
+        numColorTargets = count;
+
+        depthTarget = static_cast<MetalDepthTarget*>(depth);
+    }
+
+    void MetalCommandList::ClearRenderTarget(GpuRenderTarget* target, const float rgba[4]) {
+        auto* rt = static_cast<MetalRenderTarget*>(target);
+        rt->clearColor[0] = rgba[0];
+        rt->clearColor[1] = rgba[1];
+        rt->clearColor[2] = rgba[2];
+        rt->clearColor[3] = rgba[3];
+        rt->hasPendingClear = true;
+
+        if (renderEncoder)
+        {
+            EndEncoder();
+        }
+    }
+
+    void MetalCommandList::ClearDepth(GpuDepthTarget* depth, float value) {
+        auto* dt = static_cast<MetalDepthTarget*>(depth);
+        dt->clearDepth = value;
+        dt->hasPendingClear = true;
+
+        if (renderEncoder)
+        {
+            EndEncoder();
+        }
+    }
+
+    void MetalCommandList::SetViewport(float x, float y, float width, float height) {
+        viewport[0] = x;
+        viewport[1] = y;
+        viewport[2] = width;
+        viewport[3] = height;
+
+        if (renderEncoder)
+        {
+            renderEncoder->setViewport(MTL::Viewport(viewport[0], viewport[1], viewport[2], viewport[3], 0.0, 1.0));
+        }
+    }
 
     void MetalCommandList::SetPipeline(GpuPipeline*) {}
     void MetalCommandList::SetVertexBuffer(GpuBuffer*, unsigned) {}
@@ -18,8 +155,17 @@ namespace val_cg::rhi::metal {
     void MetalCommandList::SetSampler(ShaderStage, unsigned, GpuSampler*) {}
     void MetalCommandList::SetBufferSRV(ShaderStage, unsigned, GpuBuffer*) {}
 
-    void MetalCommandList::Draw(unsigned, unsigned) {}
-    void MetalCommandList::DrawIndexed(unsigned, unsigned, int) {}
+    // Draws open the pass even though nothing is drawn yet (no pipeline until step 4).
+    void MetalCommandList::Draw(unsigned, unsigned)
+    {
+        EnsureRenderEncoder();
+        if (!renderEncoder) return;
+    }
+    void MetalCommandList::DrawIndexed(unsigned, unsigned, int)
+    {
+        EnsureRenderEncoder();
+        if (!renderEncoder) return;
+    }
     void MetalCommandList::DrawIndexedInstancedIndirect(GpuBuffer*, unsigned) {}
 
     void MetalCommandList::SetComputeShader(GpuShader*) {}

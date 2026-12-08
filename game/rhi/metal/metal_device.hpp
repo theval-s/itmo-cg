@@ -45,7 +45,7 @@ namespace val_cg::rhi::metal {
 
         CA::MetalLayer* layer = nullptr;  // owned by the display
 
-        // Created once in the constructor, live as long as the device. Both come from
+        // C.1 — created once in the constructor, live as long as the device. Both come from
         // `new*`/`Create*` calls, so we own a +1 reference and release() them in the dtor.
         MTL::Device*       device = nullptr;  // the GPU (≈ ID3D11Device)
         MTL::CommandQueue* queue  = nullptr;
