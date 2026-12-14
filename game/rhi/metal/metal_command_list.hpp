@@ -86,6 +86,17 @@ namespace val_cg::rhi::metal {
         int                numColorTargets = 0;
         MetalDepthTarget*  depthTarget     = nullptr;
         float              viewport[4]     = {};     // x, y, width, height; depth range is always 0..1
+
+        // ---- Geometry ----
+        // Metal's vertex stage has ONE buffer table (indices 0..30) for vertex data and constants.
+        // Constant buffers keep their RHI slot n, vertex buffed at static index
+        static constexpr unsigned VERTEX_BUFFER_INDEX = 30;
+
+        MetalBuffer* vertexBuffer = nullptr;
+        unsigned     vertexStride = 0;      // Metal takes stride from the pipelines vertex
+                                            // descriptor, kept only to cross-check it there
+        MetalBuffer* indexBuffer  = nullptr;   // no bind call in Metal, we pass an argument to drawIndexedPrimitives
+        IndexFormat  indexFormat  = IndexFormat::Uint32;
     };
 
 }

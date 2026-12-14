@@ -6,10 +6,14 @@
 // in phase by phase (C.2 for the layout, later phases for specifics).
 //
 #pragma once
+#include <vector>
+#include <cstddef>
+#include <cstring>
+
 #include "../rhi_resources.hpp"
 #include "../rhi_enums.hpp"
 
-namespace MTL { class Texture; }
+namespace MTL { class Texture; class Buffer; }
 
 namespace val_cg::rhi::metal {
 
@@ -25,8 +29,19 @@ namespace val_cg::rhi::metal {
     //                      append counter buffer (H).
     class MetalBuffer : public GpuBuffer {
     public:
-        void Update(const void*, size_t) override {}     // C.7
+        MTL::Buffer* buffer{};
+        std::vector<std::byte> cpuCopy {}; //for dynamic buffers
+        bool dynamic{};
+        void Update(const void* buf, size_t cnt) override
+        {
+            if (dynamic)
+            {
+                cpuCopy.resize(cnt); // or just check that cnt == cpuCopy.size()?
+                memcpy(cpuCopy.data(), buf, cnt);
+            }
+        }     // C.7
         void Readback(void*, size_t) override {}         // I: commit + waitUntilCompleted + memcpy
+        ~MetalBuffer() override;
     };
 
     // Planned (C.4): MTL::RenderPipelineState*, MTL::DepthStencilState*, and the parts of

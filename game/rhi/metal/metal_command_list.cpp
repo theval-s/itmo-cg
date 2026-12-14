@@ -57,6 +57,7 @@ namespace val_cg::rhi::metal {
         if (!needsEncoder) return;
         renderEncoder = cmdBuf->renderCommandEncoder(rpd);
         renderEncoder->setViewport(MTL::Viewport(viewport[0], viewport[1], viewport[2], viewport[3], 0.0, 1.0));
+        if (vertexBuffer && vertexBuffer->buffer) renderEncoder->setVertexBuffer(vertexBuffer->buffer,0,VERTEX_BUFFER_INDEX);
     }
 
     void MetalCommandList::EndEncoder() {
@@ -181,8 +182,20 @@ namespace val_cg::rhi::metal {
     }
 
     void MetalCommandList::SetPipeline(GpuPipeline*) {}
-    void MetalCommandList::SetVertexBuffer(GpuBuffer*, unsigned) {}
-    void MetalCommandList::SetIndexBuffer(GpuBuffer*, IndexFormat) {}
+    void MetalCommandList::SetVertexBuffer(GpuBuffer* vb, unsigned stride)
+    {
+        vertexBuffer = static_cast<MetalBuffer*>(vb);
+        vertexStride = stride;
+        if (renderEncoder && vertexBuffer && vertexBuffer->buffer)
+        {
+            renderEncoder->setVertexBuffer(vertexBuffer->buffer, 0, VERTEX_BUFFER_INDEX);
+        }
+    }
+    void MetalCommandList::SetIndexBuffer(GpuBuffer* ib, IndexFormat format)
+    {
+        indexBuffer = static_cast<MetalBuffer*>(ib);
+        indexFormat = format;
+    }
     void MetalCommandList::SetConstantBuffer(ShaderStage, unsigned, GpuBuffer*) {}
     void MetalCommandList::SetTexture(ShaderStage, unsigned, GpuTexture*) {}
     void MetalCommandList::SetSampler(ShaderStage, unsigned, GpuSampler*) {}

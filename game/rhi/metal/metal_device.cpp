@@ -57,8 +57,32 @@ namespace val_cg::rhi::metal {
         if (device) device->release();
     }
 
-    GpuBuffer* MetalDevice::CreateBuffer(const BufferDesc&, const void*) {
-        return Own<MetalBuffer>(buffers);                    // C.2 / C.7
+    // out of line to keep forward decls in metal_resources.hpp
+    MetalBuffer::~MetalBuffer() {
+        if (buffer) buffer->release();
+    }
+
+    GpuBuffer* MetalDevice::CreateBuffer(const BufferDesc& desc, const void* data) {
+        auto buf = Own<MetalBuffer>(buffers);
+        if (desc.byteWidth == 0) return buf;
+
+        if (desc.dynamic)
+        {
+            //we copy it into command, no need for a separate actual buffer
+            buf->dynamic = true;
+            buf->cpuCopy.resize(desc.byteWidth);
+            if (data) memcpy(buf->cpuCopy.data(), data, desc.byteWidth);
+        }
+        else
+        {
+            if (data)
+            {
+                buf->buffer = device->newBuffer(data, desc.byteWidth, MTL::ResourceStorageModeShared);
+            }
+            else
+                buf->buffer = device->newBuffer(desc.byteWidth, MTL::ResourceStorageModeShared);
+        }
+        return buf;                    // C.2 / C.7
     }
 
     GpuShader* MetalDevice::CreateShader(const char*, const char*, ShaderStage stage) {
