@@ -73,7 +73,13 @@ namespace val_cg::rhi::metal {
             {
                 EnsureRenderEncoder();
                 EndEncoder();
+                return;
             }
+        }
+        if (depthTarget && depthTarget->texture && depthTarget->hasPendingClear)
+        {
+            EnsureRenderEncoder();
+            EndEncoder();
         }
     }
 
@@ -97,7 +103,34 @@ namespace val_cg::rhi::metal {
     // ---------------------------------------------------------------- targets (yours)
 
     void MetalCommandList::SetRenderTargets(GpuRenderTarget* const* targets, int count, GpuDepthTarget* depth) {
-        FlushPendingClears();
+        //натягиваем сову на глобус (mtl на dx11-like апи)
+        auto found = [&targets, &count](MetalRenderTarget* tgt)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (targets[i] == tgt)
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        bool needsFlush = false;
+        for (int i = 0; i < numColorTargets; i++)
+        {
+            // чистим только то что уходит
+            auto target = colorTargets[i];
+            if (target->hasPendingClear && !found(target))
+            {
+                needsFlush = true;
+            }
+        }
+        if (depthTarget && depthTarget->hasPendingClear && depthTarget != depth)
+        {
+            needsFlush = true;
+        }
+        if (needsFlush) FlushPendingClears();
         EndEncoder();
 
         if (count > MAX_COLOR_TARGETS) throw std::runtime_error("Too many color targets");

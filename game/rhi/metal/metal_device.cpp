@@ -11,10 +11,13 @@ namespace val_cg::rhi::metal {
 
     MetalDevice::MetalDevice(CA::MetalLayer* layer, int width, int height)
         : width(width), height(height), layer(layer) {
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+
         device = MTL::CreateSystemDefaultDevice();
 
         if (!device)
         {
+            pool->release();
             throw std::runtime_error("failed to create graphics device");
         }
         std::cout << "created macos graphics device with arch: " << device->architecture()->name()->utf8String()
@@ -28,13 +31,29 @@ namespace val_cg::rhi::metal {
         layer->setDrawableSize(CGSize(width, height));
         layer->setDisplaySyncEnabled(true);
         layer->setFramebufferOnly(true);
-        // depth later on
 
         commandList = std::make_unique<MetalCommandList>(queue, layer, &backbuffer);
+
+        MTL::TextureDescriptor* td = MTL::TextureDescriptor::texture2DDescriptor(
+            MTL::PixelFormatDepth32Float, width, height, false);
+        td->setUsage(MTL::TextureUsageRenderTarget | MTL::TextureUsageShaderRead);
+        td->setStorageMode(MTL::StorageModePrivate);
+
+        auto depthTex = device->newTexture(td);
+        if (!depthTex)
+        {
+            pool->release();
+            throw std::runtime_error("failed to create depth texture");
+        }
+        depthTexture.texture = depthTex;
+        depthTarget.texture = depthTex;
+
+        pool->release();
     }
 
     MetalDevice::~MetalDevice() {
         if (queue) queue->release();
+        if (depthTexture.texture) depthTexture.texture->release();
         if (device) device->release();
     }
 
