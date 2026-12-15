@@ -2,7 +2,11 @@
 // Metal backend — GraphicsDevice implementation.
 //
 #pragma once
+#include <map>
 #include <memory>
+#include <string>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 #include "../graphics_device.hpp"
 #include "metal_resources.hpp"
@@ -10,7 +14,7 @@
 
 // forward decls
 namespace CA  { class MetalLayer; }
-namespace MTL { class Device; class CommandQueue; }
+namespace MTL { class Device; class CommandQueue; class Library; }
 
 namespace val_cg::rhi::metal {
 
@@ -64,6 +68,18 @@ namespace val_cg::rhi::metal {
         std::vector<std::unique_ptr<GpuRenderTarget>> renderTargets;
         std::vector<std::unique_ptr<GpuDepthTarget>>  depthTargets;
         std::vector<std::unique_ptr<GpuSampler>>      samplers;
+
+        // ---- Shader caches (step 4b, METAL_PORT.md C.3) ----
+        //
+        //   key   : the .metal path
+        //   value : MTL::Library*, needs releasing
+        std::unordered_map<std::string, MTL::Library*> libraryCache;
+        // Shader cache — the RHI promises "identical requests return the same object".
+        //   key   : (original path as the engine passed it, entry point name, stage)
+        //   value : MetalShader*, non-owning
+        // todo: look into how to optimize this? into a hashmap or smth, do we really need all three as key?
+        // but we do need the path and name as keys
+        std::map<std::tuple<std::string, std::string, ShaderStage>, MetalShader*> shaderCache;
 
         // Store a new resource, return the non-owning pointer handed to components.
         template <class T, class Base>

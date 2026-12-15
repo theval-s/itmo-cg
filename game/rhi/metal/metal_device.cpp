@@ -2,10 +2,14 @@
 // Metal backend — GraphicsDevice implementation
 //
 #include "metal_device.hpp"
+
+#include <filesystem>
+#include <fstream>
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
 #include <iostream>
+#include <sstream>
 
 namespace val_cg::rhi::metal {
 
@@ -54,12 +58,20 @@ namespace val_cg::rhi::metal {
     MetalDevice::~MetalDevice() {
         if (queue) queue->release();
         if (depthTexture.texture) depthTexture.texture->release();
+        for (auto lib : libraryCache)
+        {
+            if (lib.second) lib.second->release();
+        }
         if (device) device->release();
     }
 
     // out of line to keep forward decls in metal_resources.hpp
     MetalBuffer::~MetalBuffer() {
         if (buffer) buffer->release();
+    }
+    MetalShader::~MetalShader()
+    {
+        if (function) function->release();
     }
 
     GpuBuffer* MetalDevice::CreateBuffer(const BufferDesc& desc, const void* data) {
@@ -85,9 +97,55 @@ namespace val_cg::rhi::metal {
         return buf;                    // C.2 / C.7
     }
 
-    GpuShader* MetalDevice::CreateShader(const char*, const char*, ShaderStage stage) {
-        auto* shader = Own<MetalShader>(shaders);            // C.3 (+ library-per-file cache)
+    GpuShader* MetalDevice::CreateShader(const char* path, const char* func, ShaderStage stage) {
+        if (shaderCache.contains({path,func,stage}))
+        {
+            return shaderCache[{path,func,stage}];
+        }
+
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+        auto shader = Own<MetalShader>(shaders);            // C.3 (+ library-per-file cache)
+        std::filesystem::path p(path);
+        p = p.parent_path()/"metal"/ p.stem();
+        p.replace_extension("metal");
+        std::cout << "Creating shader from path: "  << p.string() << std::endl;
+
+        if (!libraryCache.contains({p.string()}))
+        {
+            NS::Error* err = nullptr;
+
+            //this is for precompiled .metallib lol
+            //auto lib = device->newLibrary(NS::String::string(p.c_str(),NS::UTF8StringEncoding), &err);
+
+            std::ifstream file(p);
+            if (!file.is_open())
+            {
+                pool->release();
+                throw std::runtime_error("failed to open file " + p.string());
+            }
+            std::stringstream res{};
+            res << file.rdbuf();
+            auto nsstr = NS::String::string(res.str().c_str(), NS::UTF8StringEncoding);
+            auto* lib = device->newLibrary(nsstr, nullptr, &err);
+
+            if (!lib)
+            {
+                std::string error = err->localizedDescription()->utf8String();
+                pool->release();
+                throw std::runtime_error("Failed to compile lib, error: " + error);
+            }
+            libraryCache[{p.string()}] = lib;
+        }
+
+        shader->function = libraryCache[p.string()]->newFunction(NS::String::string(func, NS::UTF8StringEncoding));
+        if (!shader->function)
+        {
+            pool->release();
+            throw std::runtime_error("Failed to compile shader func " + std::string(func));
+        }
         shader->stage = stage;
+        shaderCache[{path,func,stage}] = shader;
+        pool->release();
         return shader;
     }
 

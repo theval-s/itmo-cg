@@ -13,7 +13,7 @@
 #include "../rhi_resources.hpp"
 #include "../rhi_enums.hpp"
 
-namespace MTL { class Texture; class Buffer; }
+namespace MTL { class Texture; class Buffer; class Function; }
 
 namespace val_cg::rhi::metal {
 
@@ -22,6 +22,8 @@ namespace val_cg::rhi::metal {
     class MetalShader : public GpuShader {
     public:
         ShaderStage stage{};
+        MTL::Function* function = nullptr;
+        ~MetalShader() override;
     };
 
     // Planned (C.2 / C.7): MTL::Buffer* buffer; bool dynamic;
