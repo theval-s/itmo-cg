@@ -71,6 +71,7 @@ namespace val_cg {
             pd.blend.opAlpha  = rhi::BlendOp::Add;
             pd.depth.depthTest  = false;
             pd.depth.depthWrite = false;
+            pd.depthFormat = rhi::TextureFormat::None;  // LightingPass binds bb with no depth target
             pd.topology = rhi::PrimitiveTopology::TriangleStrip;
             lightingPipe = dev->CreatePipeline(pd);
         }

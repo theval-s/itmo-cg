@@ -2,7 +2,9 @@
 // Metal backend — GraphicsDevice implementation
 //
 #include "metal_device.hpp"
+#include "metal_translate.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <Foundation/Foundation.hpp>
@@ -58,10 +60,12 @@ namespace val_cg::rhi::metal {
     MetalDevice::~MetalDevice() {
         if (queue) queue->release();
         if (depthTexture.texture) depthTexture.texture->release();
-        for (auto lib : libraryCache)
+        for (auto& lib : libraryCache)
         {
             if (lib.second) lib.second->release();
         }
+        for (auto& [key, state] : pipelineStateCache) state->release();
+        for (auto& [desc, state] : depthStencilCache) state->release();
         if (device) device->release();
     }
 
@@ -149,8 +153,133 @@ namespace val_cg::rhi::metal {
         return shader;
     }
 
-    GpuPipeline* MetalDevice::CreatePipeline(const PipelineDesc&) {
-        return Own<MetalPipeline>(pipelines);                // C.4 (+ pipeline-state cache)
+    // ---------------------------------------------------------------- pipelines
+
+    // Plumbing: the PipelineDesc fields Metal bakes into a RenderPipelineState, in a form
+    // that can be compared (see RenderPipelineKey in metal_device.hpp for what's in/out and why).
+    MetalDevice::RenderPipelineKey MetalDevice::MakePipelineKey(const PipelineDesc& desc) {
+        RenderPipelineKey key;
+        key.vs = desc.vs;
+        key.ps = desc.ps;
+
+        // Resolve APPEND offsets. D3D11 did this itself (D3D11_APPEND_ALIGNED_ELEMENT);
+        // Metal's vertex descriptor needs a concrete byte offset per attribute.
+        unsigned running = 0;
+        for (const VertexAttribute& a : desc.layout.attributes) {
+            const unsigned offset = (a.offset == VertexAttribute::APPEND) ? running : a.offset;
+            key.attributes.emplace_back(a.format, offset);
+            running = std::max(running, offset + ByteSize(a.format));
+        }
+        // Stride = end of the furthest attribute. D3D11 got it at bind time
+        // (IASetVertexBuffers); Metal bakes it into the pipeline's vertex fetch.
+        key.stride = running;
+
+        key.numColorTargets = desc.numColorTargets;
+        for (int i = 0; i < desc.numColorTargets; i++) key.colorFormats[i] = desc.colorFormats[i];
+        // Unused slots stay default-initialised so two keys with the same targets compare equal.
+        key.depthFormat = desc.depthFormat;
+        key.blend       = desc.blend;
+        return key;
+    }
+
+    MTL::RenderPipelineState* MetalDevice::GetPipelineState(const RenderPipelineKey& key) {
+        for (auto& [k, state] : pipelineStateCache)
+            if (k == key) return state;
+        MTL::RenderPipelineState* state = BuildPipelineState(key);
+        if (state) pipelineStateCache.emplace_back(key, state);   // failures aren't cached
+        return state;
+    }
+
+    MTL::DepthStencilState* MetalDevice::GetDepthStencilState(const DepthStencilDesc& desc) {
+        for (auto& [d, state] : depthStencilCache)
+            if (d == desc) return state;
+        MTL::DepthStencilState* state = BuildDepthStencilState(desc);
+        if (state) depthStencilCache.emplace_back(desc, state);
+        return state;
+    }
+
+    MTL::RenderPipelineState* MetalDevice::BuildPipelineState(const RenderPipelineKey& key) {
+        auto* vs = static_cast<const MetalShader*>(key.vs);
+        auto* ps = static_cast<const MetalShader*>(key.ps);
+        // No vertex function = nothing to run (shader file missing): report "can't build".
+        if (!vs || !vs->function) return nullptr;
+
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+        auto* rpd = MTL::RenderPipelineDescriptor::alloc()->init();
+
+        rpd->setVertexFunction(vs->function);
+        if (ps && ps->function) rpd->setFragmentFunction(ps->function);
+        if (!key.attributes.empty())
+        {
+            auto* vd = MTL::VertexDescriptor::vertexDescriptor();
+            for (int i = 0; i < key.attributes.size(); i++)
+            {
+                //[[attribute(i)]] in shader
+                vd->attributes()->object(i)->setFormat(ToMTL(key.attributes[i].first));
+                vd->attributes()->object(i)->setOffset(key.attributes[i].second);
+                vd->attributes()->object(i)->setBufferIndex(VERTEX_BUFFER_INDEX);
+            }
+            vd->layouts()->object(VERTEX_BUFFER_INDEX)->setStride(key.stride);
+            rpd->setVertexDescriptor(vd);
+        }
+
+        for (int i = 0; i < key.numColorTargets; i++)
+        {
+            auto *ca = rpd->colorAttachments()->object(i);
+            ca->setPixelFormat(ToMTL(key.colorFormats[i]));
+            if (key.blend.enable)
+            {
+                ca->setBlendingEnabled(true);
+                ca->setSourceRGBBlendFactor(ToMTL(key.blend.srcColor));
+                ca->setSourceAlphaBlendFactor(ToMTL(key.blend.srcAlpha));
+                ca->setDestinationRGBBlendFactor(ToMTL(key.blend.dstColor));
+                ca->setDestinationAlphaBlendFactor(ToMTL(key.blend.dstAlpha));
+                ca->setRgbBlendOperation(ToMTL(key.blend.opColor));
+                ca->setAlphaBlendOperation(ToMTL(key.blend.opAlpha));
+            }
+        }
+
+        rpd->setDepthAttachmentPixelFormat(ToMTL(key.depthFormat));
+
+        NS::Error* err = nullptr;
+        MTL::RenderPipelineState* state = device->newRenderPipelineState(rpd, &err);
+        if (!state)
+        {
+            std::string errStr = err->localizedDescription()->utf8String();
+            std::cerr << "BuildPipelineState error: " << errStr << std::endl;
+        }
+
+        rpd->release();
+        pool->release();
+        return state;
+    }
+
+    MTL::DepthStencilState* MetalDevice::BuildDepthStencilState(const DepthStencilDesc& desc) {
+        auto* dsd = MTL::DepthStencilDescriptor::alloc()->init();
+        // if we have no compare function we use the always passing one
+        dsd->setDepthCompareFunction(desc.depthTest ? ToMTL(desc.func) : MTL::CompareFunctionAlways);
+        dsd->setDepthWriteEnabled(desc.depthWrite);
+        auto* state = device->newDepthStencilState(dsd);
+        dsd->release();
+        return state;
+    }
+
+    GpuPipeline* MetalDevice::CreatePipeline(const PipelineDesc& desc) {
+        auto* pipe = Own<MetalPipeline>(pipelines);
+
+        const RenderPipelineKey key = MakePipelineKey(desc);
+        pipe->pso    = GetPipelineState(key);
+        pipe->dss    = GetDepthStencilState(desc.depth);
+        pipe->stride = key.stride;
+
+        // Encoder/draw state: just saved, applied by the command list at bind time.
+        pipe->cull                 = desc.raster.cull;
+        pipe->fill                 = desc.raster.fill;
+        pipe->depthClip            = desc.raster.depthClip;
+        pipe->depthBias            = desc.raster.depthBias;
+        pipe->slopeScaledDepthBias = desc.raster.slopeScaledDepthBias;
+        pipe->topology             = desc.topology;
+        return pipe;
     }
 
     GpuSampler* MetalDevice::CreateSampler(const SamplerDesc&) {

@@ -98,14 +98,16 @@ namespace val_cg::rhi {
 
         // Colour attachment formats the pipeline will render into. Metal bakes these
         // into the PSO; D3D11 ignores them. Default = one backbuffer-format target.
-        // Depth-only pipelines set numColorTargets = 0. (Classic Metal also bakes the
-        // depth format; a depthFormat field is planned)
+        // Depth-only pipelines set numColorTargets = 0.
         static constexpr int MAX_COLOR_TARGETS = 4;
         TextureFormat colorFormats[MAX_COLOR_TARGETS] = {
             TextureFormat::BGRA8_UNORM, TextureFormat::BGRA8_UNORM,
             TextureFormat::BGRA8_UNORM, TextureFormat::BGRA8_UNORM,
         };
         int numColorTargets = 1;
+
+        // Depth attachment format of the passes this pipeline is drawn in
+        TextureFormat depthFormat = TextureFormat::D32_FLOAT;
     };
 
 }

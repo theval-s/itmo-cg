@@ -16,6 +16,7 @@ namespace val_cg::rhi::d3d11 {
             case TextureFormat::R32_FLOAT:    return DXGI_FORMAT_R32_FLOAT;
             case TextureFormat::D32_FLOAT:    return DXGI_FORMAT_D32_FLOAT;
             case TextureFormat::R32_TYPELESS: return DXGI_FORMAT_R32_TYPELESS;
+            case TextureFormat::None:         return DXGI_FORMAT_UNKNOWN;
         }
         return DXGI_FORMAT_UNKNOWN;
     }

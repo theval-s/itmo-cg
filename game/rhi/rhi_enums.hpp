@@ -71,6 +71,7 @@ namespace val_cg::rhi {
         R32_FLOAT,        // depth as SRV
         D32_FLOAT,        // depth-stencil view
         R32_TYPELESS,     // depth texture (viewable as both D32 and R32)
+        None,             // "no attachment": PipelineDesc::depthFormat for passes without depth
     };
 
     // Bit flags describing how a texture will be used (combine with operator|).

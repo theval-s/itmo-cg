@@ -2,6 +2,8 @@
 // Metal backend — CommandList implementation (STUBS, METAL_PORT.md B.5).
 //
 #include "metal_command_list.hpp"
+#include "metal_translate.hpp"
+#include <iostream>
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
@@ -58,6 +60,7 @@ namespace val_cg::rhi::metal {
         renderEncoder = cmdBuf->renderCommandEncoder(rpd);
         renderEncoder->setViewport(MTL::Viewport(viewport[0], viewport[1], viewport[2], viewport[3], 0.0, 1.0));
         if (vertexBuffer && vertexBuffer->buffer) renderEncoder->setVertexBuffer(vertexBuffer->buffer,0,VERTEX_BUFFER_INDEX);
+        ApplyPipeline();   // a fresh encoder has NO pipeline bound
     }
 
     void MetalCommandList::EndEncoder() {
@@ -181,7 +184,21 @@ namespace val_cg::rhi::metal {
         }
     }
 
-    void MetalCommandList::SetPipeline(GpuPipeline*) {}
+    void MetalCommandList::SetPipeline(GpuPipeline* p) {
+        pipeline = static_cast<MetalPipeline*>(p);
+        if (renderEncoder) ApplyPipeline();   // same store-then-apply-if-open pattern as SetViewport
+    }
+
+    void MetalCommandList::ApplyPipeline() {
+        if (!renderEncoder || !pipeline || !pipeline->pso) return;
+
+        renderEncoder->setRenderPipelineState(pipeline->pso);
+        renderEncoder->setDepthStencilState(pipeline->dss);
+        renderEncoder->setCullMode(ToMTL(pipeline->cull));
+        renderEncoder->setTriangleFillMode(ToMTL(pipeline->fill));
+        renderEncoder->setDepthBias(float(pipeline->depthBias), pipeline->slopeScaledDepthBias, 0.f);
+        renderEncoder->setDepthClipMode(pipeline->depthClip ? MTL::DepthClipModeClip : MTL::DepthClipModeClamp);
+    }
     void MetalCommandList::SetVertexBuffer(GpuBuffer* vb, unsigned stride)
     {
         vertexBuffer = static_cast<MetalBuffer*>(vb);
@@ -201,16 +218,31 @@ namespace val_cg::rhi::metal {
     void MetalCommandList::SetSampler(ShaderStage, unsigned, GpuSampler*) {}
     void MetalCommandList::SetBufferSRV(ShaderStage, unsigned, GpuBuffer*) {}
 
-    // Draws open the pass even though nothing is drawn yet (no pipeline until step 4).
-    void MetalCommandList::Draw(unsigned, unsigned)
+    void MetalCommandList::Draw(unsigned vertexCount, unsigned startVertex)
     {
         EnsureRenderEncoder();
         if (!renderEncoder) return;
+        if (!pipeline || !pipeline->pso) return;
+        renderEncoder->drawPrimitives(ToMTL(pipeline->topology), startVertex, vertexCount);
     }
-    void MetalCommandList::DrawIndexed(unsigned, unsigned, int)
+    void MetalCommandList::DrawIndexed(unsigned indexCount, unsigned startIndex, int baseVertex)
     {
         EnsureRenderEncoder();
         if (!renderEncoder) return;
+        if (!pipeline || !pipeline->pso) return;
+        if (!indexBuffer || !indexBuffer->buffer) return;
+
+        // In D3D11 the stride is in vertex buffer, in Metal it's baked into the pipeline
+        if (pipeline->stride && vertexStride != pipeline->stride && !strideWarned) {
+            std::cerr << "[Metal] vertex stride mismatch: SetVertexBuffer " << vertexStride
+                      << " vs pipeline layout " << pipeline->stride << "\n";
+            strideWarned = true;
+        }
+
+        renderEncoder->drawIndexedPrimitives(ToMTL(pipeline->topology),
+            indexCount, ToMTL(indexFormat),
+            indexBuffer->buffer, startIndex*ByteSize(indexFormat),
+            1, baseVertex, 0);
     }
     void MetalCommandList::DrawIndexedInstancedIndirect(GpuBuffer*, unsigned) {}
 

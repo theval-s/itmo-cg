@@ -13,9 +13,13 @@
 #include "../rhi_resources.hpp"
 #include "../rhi_enums.hpp"
 
-namespace MTL { class Texture; class Buffer; class Function; }
+namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; }
 
 namespace val_cg::rhi::metal {
+
+    // Metal's vertex stage has ONE buffer table for vertex data and constants
+    // Constant buffers keep their RHI slot n (0..7), vertex is in the end just because I said so
+    inline constexpr unsigned VERTEX_BUFFER_INDEX = 30;
 
     // Planned (C.3): MTL::Function* function; ShaderStage stage;
     //                threadgroup size for compute kernels (H) — the RHI doesn't carry it.
@@ -46,10 +50,23 @@ namespace val_cg::rhi::metal {
         ~MetalBuffer() override;
     };
 
-    // Planned (C.4): MTL::RenderPipelineState*, MTL::DepthStencilState*, and the parts of
-    // PipelineDesc that are encoder/draw state in Metal: cull, fill, depthBias,
-    // slopeScaledDepthBias, depthClip, MTL::PrimitiveType.
     class MetalPipeline : public GpuPipeline {
+    public:
+        // Shared, owned by the device caches
+        // pso == nullptr means "could not be built" (e.g. a missing shader)
+        MTL::RenderPipelineState* pso = nullptr;
+        MTL::DepthStencilState*   dss = nullptr;
+
+        // Encoder / draw state in Metal (not part of the PSO), applied by the command list
+        // every time this pipeline is bound. Kept as RHI enums
+        CullMode          cull      = CullMode::Back;
+        FillMode          fill      = FillMode::Solid;
+        bool              depthClip = true;
+        int               depthBias = 0;
+        float             slopeScaledDepthBias = 0.f;
+        PrimitiveTopology topology  = PrimitiveTopology::TriangleList;
+
+        unsigned          stride    = 0;   // computed vertex stride, for the SetVertexBuffer cross-check
     };
 
     // Planned (C.2): MTL::Texture* texture. A render/depth target and its sampleable

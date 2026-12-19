@@ -2,10 +2,12 @@
 // Metal backend — GraphicsDevice implementation.
 //
 #pragma once
+#include <array>
 #include <map>
 #include <memory>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 #include "../graphics_device.hpp"
@@ -14,7 +16,7 @@
 
 // forward decls
 namespace CA  { class MetalLayer; }
-namespace MTL { class Device; class CommandQueue; class Library; }
+namespace MTL { class Device; class CommandQueue; class Library; class RenderPipelineState; class DepthStencilState; }
 
 namespace val_cg::rhi::metal {
 
@@ -69,7 +71,7 @@ namespace val_cg::rhi::metal {
         std::vector<std::unique_ptr<GpuDepthTarget>>  depthTargets;
         std::vector<std::unique_ptr<GpuSampler>>      samplers;
 
-        // ---- Shader caches (step 4b, METAL_PORT.md C.3) ----
+        // ---- Shader caches ----
         //
         //   key   : the .metal path
         //   value : MTL::Library*, needs releasing
@@ -80,6 +82,48 @@ namespace val_cg::rhi::metal {
         // todo: look into how to optimize this? into a hashmap or smth, do we really need all three as key?
         // but we do need the path and name as keys
         std::map<std::tuple<std::string, std::string, ShaderStage>, MetalShader*> shaderCache;
+
+        // ---- Pipeline caches ----
+        // Building a MTL::RenderPipelineState is the expensive step so we should cache
+        //
+        // Render pipeline state cache.
+        //   key   : RenderPipelineKey - EXACTLY the PipelineDesc fields that go into a RenderPipelineState
+        //             vs, ps            shaders are deduplicated by CreateShader
+        //             attributes        (format, resolved byte offset) per attribute, in order;
+        //                               semantic names are NOT in it (Metal matches by index)
+        //             stride            computed from the attributes
+        //             colorFormats[0..numColorTargets), numColorTargets, depthFormat
+        //             blend             blending is per-attachment pipeline state in Metal
+        //           NOT in the key: raster (cull/fill/bias/clip), depth-stencil, topology —
+        //           those are encoder/draw state in Metal (see MetalPipeline), so two
+        //           pipelines differing only there share one RenderPipelineState.
+        //   value : MTL::RenderPipelineState*
+        //   lookup: linear search with operator==
+        struct RenderPipelineKey {
+            const GpuShader* vs = nullptr;
+            const GpuShader* ps = nullptr;
+            std::vector<std::pair<VertexFormat, unsigned>> attributes;   // (format, offset)
+            unsigned stride = 0;
+            std::array<TextureFormat, PipelineDesc::MAX_COLOR_TARGETS> colorFormats{};
+            int numColorTargets = 0;
+            TextureFormat depthFormat = TextureFormat::None;
+            BlendDesc blend;
+
+            bool operator==(const RenderPipelineKey&) const = default;
+        };
+        std::vector<std::pair<RenderPipelineKey, MTL::RenderPipelineState*>> pipelineStateCache;
+
+        // Depth-stencil state cache.
+        //   key   : DepthStencilDesc
+        //   value : MTL::DepthStencilState*
+        std::vector<std::pair<DepthStencilDesc, MTL::DepthStencilState*>> depthStencilCache;
+
+        // ---- Pipeline helpers ----
+        static RenderPipelineKey MakePipelineKey(const PipelineDesc& desc);
+        MTL::RenderPipelineState* GetPipelineState(const RenderPipelineKey& key);
+        MTL::DepthStencilState*   GetDepthStencilState(const DepthStencilDesc& desc);
+        MTL::RenderPipelineState* BuildPipelineState(const RenderPipelineKey& key);
+        MTL::DepthStencilState*   BuildDepthStencilState(const DepthStencilDesc& desc);
 
         // Store a new resource, return the non-owning pointer handed to components.
         template <class T, class Base>
