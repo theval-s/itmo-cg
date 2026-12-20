@@ -213,7 +213,62 @@ namespace val_cg::rhi::metal {
         indexBuffer = static_cast<MetalBuffer*>(ib);
         indexFormat = format;
     }
-    void MetalCommandList::SetConstantBuffer(ShaderStage, unsigned, GpuBuffer*) {}
+    void MetalCommandList::SetConstantBuffer(ShaderStage stage, unsigned slot, GpuBuffer* cb) {
+        if (slot>=MAX_CB_SLOTS)
+        {
+            throw std::runtime_error("CB slot out of range: " + std::to_string(slot));
+        }
+        switch (stage)
+        {
+            case ShaderStage::Vertex:
+                {
+                    vertexCBs[slot] = static_cast<MetalBuffer*>(cb);
+                    break;
+                }
+            case ShaderStage::Pixel:
+                {
+                    fragmentCBs[slot] = static_cast<MetalBuffer*>(cb);
+                    break;
+                }
+            case ShaderStage::Compute:
+                {
+                    std::cerr << "Compute shader stage not implemented";
+                    break;
+                }
+        }
+    }
+
+    void MetalCommandList::FlushConstantBuffers() {
+        for (int i = 0; i < MAX_CB_SLOTS; i++)
+        {
+            auto vcb = vertexCBs[i];
+            if (vcb)
+            {
+                if (vcb->dynamic)
+                {
+                    renderEncoder->setVertexBytes(vcb->cpuCopy.data(), vcb->cpuCopy.size(), i);
+                }
+                else
+                {
+                    renderEncoder->setVertexBuffer(vcb->buffer, 0, i);
+                }
+            }
+            //fragment and vertex tables are different so we can bind to the same i
+            auto fcb = fragmentCBs[i];
+            if (fcb)
+            {
+                if (fcb->dynamic)
+                {
+                    renderEncoder->setFragmentBytes(fcb->cpuCopy.data(), fcb->cpuCopy.size(), i);
+                }
+                else
+                {
+                    renderEncoder->setFragmentBuffer(fcb->buffer, 0, i);
+                }
+            }
+        }
+    }
+
     void MetalCommandList::SetTexture(ShaderStage, unsigned, GpuTexture*) {}
     void MetalCommandList::SetSampler(ShaderStage, unsigned, GpuSampler*) {}
     void MetalCommandList::SetBufferSRV(ShaderStage, unsigned, GpuBuffer*) {}
@@ -223,6 +278,7 @@ namespace val_cg::rhi::metal {
         EnsureRenderEncoder();
         if (!renderEncoder) return;
         if (!pipeline || !pipeline->pso) return;
+        FlushConstantBuffers();
         renderEncoder->drawPrimitives(ToMTL(pipeline->topology), startVertex, vertexCount);
     }
     void MetalCommandList::DrawIndexed(unsigned indexCount, unsigned startIndex, int baseVertex)
@@ -239,6 +295,7 @@ namespace val_cg::rhi::metal {
             strideWarned = true;
         }
 
+        FlushConstantBuffers();
         renderEncoder->drawIndexedPrimitives(ToMTL(pipeline->topology),
             indexCount, ToMTL(indexFormat),
             indexBuffer->buffer, startIndex*ByteSize(indexFormat),

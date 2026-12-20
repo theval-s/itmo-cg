@@ -101,6 +101,16 @@ namespace val_cg::rhi::metal {
 
         // Push PSO + encoder state onto the open encoder
         void ApplyPipeline();
+
+        // ---- Constant buffers ----
+        // Vertex and fragment have SEPARATE tables in Metal, so one cb bound to both
+        // stages is just two entries.
+        static constexpr int MAX_CB_SLOTS = 8;
+        MetalBuffer* vertexCBs  [MAX_CB_SLOTS] = {};
+        MetalBuffer* fragmentCBs[MAX_CB_SLOTS] = {};
+
+        // Called before every draw, we pass dynamic cbs as setVertexBytes or setFragmentBytes at draw time
+        void FlushConstantBuffers();
     };
 
 }
