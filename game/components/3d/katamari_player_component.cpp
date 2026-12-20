@@ -8,11 +8,8 @@
 #include "game.hpp"
 #include "consts.hpp"
 #include "utils/geometry_generator.hpp"
-#ifdef _WIN32
-#include <wincodec.h>   // TODO: replace WIC with the shared stb_image loader
-#endif
+#include "utils/image_loader.hpp"
 #include <iostream>
-#include <filesystem>
 #include "Keys.h"
 #include <cmath>
 #include <algorithm>
@@ -131,57 +128,17 @@ namespace val_cg {
     }
 
     std::vector<float> TerrainComponent::TryLoadFromFile(const char* path, int& outRows, int& outCols) {
-        // TODO: crossplatform — WIC decode; see METAL_PORT.md B.3 for the stb_image replacement.
-#ifndef _WIN32
-        // No loader on macOS until B.3; an empty result makes the ctor fall back to flat terrain.
-        (void)path; (void)outRows; (void)outCols;
-        return {};
-#else
-        const std::wstring widePath = std::filesystem::path(path).wstring();
-        HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        if (FAILED(coHr) && coHr != RPC_E_CHANGED_MODE)
-            return {};
+        const image::Image img = image::LoadGray8(path);
+        if (img.Empty()) return {};   // caller falls back to flat terrain
 
-        IWICImagingFactory* factory = nullptr;
-        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                IID_PPV_ARGS(&factory))))
-            return {};
+        outCols = img.width;
+        outRows = img.height;
 
-        IWICBitmapDecoder* decoder = nullptr;
-        if (FAILED(factory->CreateDecoderFromFilename(widePath.c_str(), nullptr, GENERIC_READ,
-                WICDecodeMetadataCacheOnDemand, &decoder))) {
-            factory->Release();
-            std::cerr << "[TerrainComponent] height map not found: " << path << " — using procedural\n";
-            return {};
-        }
-
-        IWICBitmapFrameDecode* frame = nullptr;
-        decoder->GetFrame(0, &frame);
-
-        IWICFormatConverter* conv = nullptr;
-        factory->CreateFormatConverter(&conv);
-        conv->Initialize(frame, GUID_WICPixelFormat8bppGray,
-            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
-
-        UINT w = 0, h = 0;
-        conv->GetSize(&w, &h);
-        outCols = static_cast<int>(w);
-        outRows = static_cast<int>(h);
-
-        std::vector<BYTE> raw(w * h);
-        conv->CopyPixels(nullptr, w, static_cast<UINT>(w * h), raw.data());
-
-        std::vector<float> heights(w * h);
+        std::vector<float> heights(static_cast<size_t>(img.width) * img.height);
         for (int r = 0; r < outRows; ++r)
             for (int c = 0; c < outCols; ++c)
-                heights[r * outCols + c] = raw[(outRows - 1 - r) * outCols + c] / 255.f;
-
-        conv->Release();
-        frame->Release();
-        decoder->Release();
-        factory->Release();
+                heights[r * outCols + c] = img.pixels[(outRows - 1 - r) * outCols + c] / 255.f;
         return heights;
-#endif
     }
 
     std::vector<float> TerrainComponent::ProceduralHeights(int rows, int cols) {
