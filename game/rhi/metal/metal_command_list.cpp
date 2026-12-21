@@ -269,8 +269,78 @@ namespace val_cg::rhi::metal {
         }
     }
 
-    void MetalCommandList::SetTexture(ShaderStage, unsigned, GpuTexture*) {}
-    void MetalCommandList::SetSampler(ShaderStage, unsigned, GpuSampler*) {}
+    void MetalCommandList::SetTexture(ShaderStage stage, unsigned slot, GpuTexture* tex) {
+        if (slot >= MAX_TEXTURE_SLOTS)
+        {
+            throw std::runtime_error("Texture slot out of range: " + std::to_string(slot));
+        }
+        switch (stage)
+        {
+        case ShaderStage::Vertex:
+            {
+                vertexTextures[slot] = static_cast<MetalTexture*>(tex);
+                break;
+            }
+        case ShaderStage::Pixel:
+            {
+                fragmentTextures[slot] = static_cast<MetalTexture*>(tex);
+                break;
+            }
+        case ShaderStage::Compute:
+            {
+                std::cerr << "Compute shader stage tex binding not implemented\n";
+                break;
+            }
+        }
+    }
+
+    void MetalCommandList::SetSampler(ShaderStage stage, unsigned slot, GpuSampler* samp) {
+        if (slot >= MAX_SAMPLER_SLOTS)
+        {
+            throw std::runtime_error("Sampler slot out of range: " + std::to_string(slot));
+        }
+        switch (stage)
+        {
+        case ShaderStage::Vertex:
+            {
+                vertexSamplers[slot] = static_cast<MetalSampler*>(samp);
+                break;
+            }
+        case ShaderStage::Pixel:
+            {
+                fragmentSamplers[slot] = static_cast<MetalSampler*>(samp);
+                break;
+            }
+        case ShaderStage::Compute:
+            {
+                std::cerr << "Compute shader stage sampler binding not implemented\n";
+                break;
+            }
+        }
+    }
+
+    void MetalCommandList::FlushTexturesAndSamplers() {
+        static_assert(MAX_TEXTURE_SLOTS==MAX_SAMPLER_SLOTS); //just add another for if this changes
+        for (int i = 0; i < MAX_TEXTURE_SLOTS; i++)
+        {
+            if (vertexTextures[i] && vertexTextures[i]->texture)
+            {
+                renderEncoder->setVertexTexture(vertexTextures[i]->texture, i);
+            }
+            if (fragmentTextures[i] && fragmentTextures[i]->texture)
+            {
+                renderEncoder->setFragmentTexture(fragmentTextures[i]->texture, i);
+            }
+            if (vertexSamplers[i] && vertexSamplers[i]->sampler)
+            {
+                renderEncoder->setVertexSamplerState(vertexSamplers[i]->sampler, i);
+            }
+            if (fragmentSamplers[i] && fragmentSamplers[i]->sampler)
+            {
+                renderEncoder->setFragmentSamplerState(fragmentSamplers[i]->sampler, i);
+            }
+        }
+    }
     void MetalCommandList::SetBufferSRV(ShaderStage, unsigned, GpuBuffer*) {}
 
     void MetalCommandList::Draw(unsigned vertexCount, unsigned startVertex)
@@ -279,6 +349,7 @@ namespace val_cg::rhi::metal {
         if (!renderEncoder) return;
         if (!pipeline || !pipeline->pso) return;
         FlushConstantBuffers();
+        FlushTexturesAndSamplers();
         renderEncoder->drawPrimitives(ToMTL(pipeline->topology), startVertex, vertexCount);
     }
     void MetalCommandList::DrawIndexed(unsigned indexCount, unsigned startIndex, int baseVertex)
@@ -296,6 +367,7 @@ namespace val_cg::rhi::metal {
         }
 
         FlushConstantBuffers();
+        FlushTexturesAndSamplers();
         renderEncoder->drawIndexedPrimitives(ToMTL(pipeline->topology),
             indexCount, ToMTL(indexFormat),
             indexBuffer->buffer, startIndex*ByteSize(indexFormat),

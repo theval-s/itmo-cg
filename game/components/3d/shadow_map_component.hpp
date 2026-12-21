@@ -29,6 +29,14 @@ namespace val_cg {
         // Bind shadow resources to PS slots (b1, t0-t2, s0). Used by forward path.
         void BindForDraw(rhi::CommandList* cmd) const;
 
+        // What BindForDraw would bind when there is NO shadow manager (labs 4-5):
+        // b1 = ShadowCBData with shadowsEnabled = 0, t0-t2 = a 1x1 depth texture, s0 = a
+        // comparison sampler. The shaders early-out on shadowsEnabled, so the texture is
+        // never sampled, but it must still be bound: D3D11 reads unbound slots as zero,
+        // Metal's validation rejects a draw whose shader declares a slot nothing is bound to.
+        // Resources are created once per device on first call (the device owns them).
+        static void BindDisabled(rhi::GraphicsDevice* dev, rhi::CommandList* cmd);
+
         // Getters for deferred lighting pass.
         const math::Matrix* GetLightVPs() const { return lightVP; }
         const float* GetCascadeSplits() const { return cascadeSplits; }

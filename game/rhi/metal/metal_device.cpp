@@ -3,6 +3,7 @@
 //
 #include "metal_device.hpp"
 #include "metal_translate.hpp"
+#include "utils/image_loader.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -66,6 +67,8 @@ namespace val_cg::rhi::metal {
         }
         for (auto& [key, state] : pipelineStateCache) state->release();
         for (auto& [desc, state] : depthStencilCache) state->release();
+        for (auto& [desc, state] : samplerCache)      state->release();
+        for (MTL::Texture* tex : ownedTextures)       tex->release();
         if (device) device->release();
     }
 
@@ -282,16 +285,69 @@ namespace val_cg::rhi::metal {
         return pipe;
     }
 
-    GpuSampler* MetalDevice::CreateSampler(const SamplerDesc&) {
-        return Own<MetalSampler>(samplers);                  // E (+ sampler cache)
+    // ---------------------------------------------------------------- samplers
+
+    MTL::SamplerState* MetalDevice::GetSamplerState(const SamplerDesc& desc) {
+        for (auto& [d, state] : samplerCache)
+            if (d == desc) return state;
+        MTL::SamplerState* state = BuildSamplerState(desc);
+        if (state) samplerCache.emplace_back(desc, state);
+        return state;
+    }
+
+    MTL::SamplerState* MetalDevice::BuildSamplerState(const SamplerDesc& desc) {
+        auto* sd = MTL::SamplerDescriptor::alloc()->init();
+        sd->setMinFilter(ToMTLMinMag(desc.filter));
+        sd->setMagFilter(ToMTLMinMag(desc.filter));
+        sd->setMipFilter(MTL::SamplerMipFilterNotMipmapped);
+        sd->setSAddressMode(ToMTL(desc.address));
+        sd->setTAddressMode(ToMTL(desc.address));
+        sd->setRAddressMode(ToMTL(desc.address));
+        if (desc.address == AddressMode::Border) sd->setBorderColor(ToMTLBorder(desc.borderColor));
+        if (desc.filter == Filter::Comparison) sd->setCompareFunction(ToMTL(desc.compare));
+
+        auto* state = device->newSamplerState(sd);
+        sd->release();
+        return state;
+    }
+
+    GpuSampler* MetalDevice::CreateSampler(const SamplerDesc& desc) {
+        auto* samp = Own<MetalSampler>(samplers);   // wrapper per call
+        samp->sampler = GetSamplerState(desc);      // but metal object is shared via the cache
+        return samp;
     }
 
     GpuTexture* MetalDevice::CreateTexture(const TextureDesc&) {
         return Own<MetalTexture>(textures);                  // E
     }
 
-    GpuTexture* MetalDevice::CreateTextureFromFile(const char*) {
-        return Own<MetalTexture>(textures);                  // E, needs the B.3 image loader
+    // ---------------------------------------------------------------- textures
+
+    GpuTexture* MetalDevice::CreateTextureFromFile(const char* path) {
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+
+        auto* mtex = Own<MetalTexture>(textures);
+
+        const image::Image img = image::LoadRGBA8(path);
+        if (img.Empty())
+        {
+            pool->release();
+            return mtex;   // loader printed why
+        }
+
+        auto* td = MTL::TextureDescriptor::texture2DDescriptor(MTL::PixelFormatRGBA8Unorm, img.width, img.height, false);
+        td->setUsage(MTL::TextureUsageShaderRead);
+        td->setStorageMode(MTL::StorageModeShared); //reading from cpu without a buffer, so Shared for now
+        auto* tex = device->newTexture(td);
+        if (tex) tex->replaceRegion(MTL::Region::Make2D(0,0,img.width, img.height),
+                                            0, img.pixels.data(),
+                                            img.width*4);
+
+        mtex->texture = tex;
+        if (tex) ownedTextures.push_back(tex); //for releasing
+
+        pool->release();
+        return mtex;
     }
 
     GpuRenderTarget* MetalDevice::CreateRenderTarget(const TextureDesc&, GpuTexture** outTexture) {
@@ -299,9 +355,40 @@ namespace val_cg::rhi::metal {
         return Own<MetalRenderTarget>(renderTargets);
     }
 
-    GpuDepthTarget* MetalDevice::CreateDepthTarget(const TextureDesc&, GpuTexture** outTexture) {
-        if (outTexture) *outTexture = Own<MetalTexture>(textures);   // F: same MTL::Texture as the DT
-        return Own<MetalDepthTarget>(depthTargets);
+    // D3D11 makes ONE R32_TYPELESS texture and two view of it.
+    // Metal has no views here, one MTL::Texture with usage RenderTarget|ShaderRead
+    // So the depth target and the sampleable GpuTexture wrap the same pointer, ownedTextures gets it once.
+    GpuDepthTarget* MetalDevice::CreateDepthTarget(const TextureDesc& desc, GpuTexture** outTexture) {
+        auto* dt = Own<MetalDepthTarget>(depthTargets);
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+
+        MTL::TextureDescriptor* td = MTL::TextureDescriptor::texture2DDescriptor(
+            MTL::PixelFormatDepth32Float, desc.width, desc.height, false);
+        if (desc.usage & TextureUsage::ShaderResource)
+        {
+            td->setUsage(MTL::TextureUsageRenderTarget | MTL::TextureUsageShaderRead);
+        }
+        else
+        {
+            td->setUsage(MTL::TextureUsageRenderTarget);
+        }
+        td->setStorageMode(MTL::StorageModePrivate);
+        auto tex = device->newTexture(td);
+        if (!tex)
+        {
+            pool->release();
+            return dt;
+        }
+        dt->texture = tex;
+        ownedTextures.push_back(tex);
+
+        if (outTexture) {
+            auto* t = Own<MetalTexture>(textures);
+            t->texture = dt->texture;   // not a copy
+            *outTexture = t;
+        }
+        pool->release();
+        return dt;
     }
 
     void MetalDevice::Present() {

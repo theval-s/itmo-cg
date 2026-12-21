@@ -82,6 +82,8 @@ namespace val_cg {
         // Shadow maps at t0-t2 + sampler s0, shadow params at b1.
         if (auto* shadowMgr = game->GetShadowManager())
             shadowMgr->BindForDraw(cmd);
+        else
+            ShadowMapComponent::BindDisabled(game->GetDevice(), cmd);
 
         // Diffuse at t3, regular sampler at s1 — avoids overwriting shadow slots.
         cmd->SetTexture(rhi::ShaderStage::Pixel, 3, srv_);

@@ -11,7 +11,6 @@ namespace val_cg {
     void LitMeshComponent::InitLitBuffers() {
         auto* dev = game->GetDevice();
         phongCB        = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(PhongCBData),  /*dynamic*/true});
-        shadowParamsCB = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(ShadowCBData), /*dynamic*/true});
     }
 
     void LitMeshComponent::BindPhongCB(const Matrix& worldMat) {
@@ -35,14 +34,10 @@ namespace val_cg {
     }
 
     void LitMeshComponent::BindShadow() {
-        auto* shadowMgr = game->GetShadowManager();
-        if (shadowMgr) {
+        if (auto* shadowMgr = game->GetShadowManager())
             shadowMgr->BindForDraw(game->GetCommandList());
-        } else {
-            shadowCBData.shadowsEnabled = 0;
-            shadowParamsCB->Update(&shadowCBData, sizeof(ShadowCBData));
-            game->GetCommandList()->SetConstantBuffer(rhi::ShaderStage::Pixel, 1, shadowParamsCB);
-        }
+        else
+            ShadowMapComponent::BindDisabled(game->GetDevice(), game->GetCommandList());
     }
 
     void LitMeshComponent::DrawDeferred(rhi::CommandList* cmd, rhi::GpuBuffer* gbCB) {

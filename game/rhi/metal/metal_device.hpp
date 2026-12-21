@@ -16,7 +16,7 @@
 
 // forward decls
 namespace CA  { class MetalLayer; }
-namespace MTL { class Device; class CommandQueue; class Library; class RenderPipelineState; class DepthStencilState; }
+namespace MTL { class Device; class CommandQueue; class Library; class RenderPipelineState; class DepthStencilState; class SamplerState; class Texture; }
 
 namespace val_cg::rhi::metal {
 
@@ -117,6 +117,19 @@ namespace val_cg::rhi::metal {
         //   key   : DepthStencilDesc
         //   value : MTL::DepthStencilState*
         std::vector<std::pair<DepthStencilDesc, MTL::DepthStencilState*>> depthStencilCache;
+
+        // ---- Textures and samplers ----
+        //
+        // To avoid double/early releasing if textures are used as rendertarget and etc.
+        // todo: refcounting?
+        std::vector<MTL::Texture*> ownedTextures;
+
+        // Sampler cache.
+        //   key   : SamplerDesc
+        //   value : MTL::SamplerState*, released in ~MetalDevice.
+        std::vector<std::pair<SamplerDesc, MTL::SamplerState*>> samplerCache;
+        MTL::SamplerState* GetSamplerState(const SamplerDesc& desc);
+        MTL::SamplerState* BuildSamplerState(const SamplerDesc& desc);
 
         // ---- Pipeline helpers ----
         static RenderPipelineKey MakePipelineKey(const PipelineDesc& desc);

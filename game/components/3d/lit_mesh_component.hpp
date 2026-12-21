@@ -25,18 +25,16 @@ class LitMeshComponent : virtual public MeshComponent {
         bool IsDeferred() const override { return true; }
 
     protected:
-        // Creates phongCB and shadowParamsCB. Call once from Initialize().
+        // Creates phongCB. Call once from Initialize().
         void InitLitBuffers();
 
         // Fills phongCB from current game state (lights, camera, world matrix) and binds to b0.
         void BindPhongCB(const math::Matrix& worldMat);
 
-        // Binds shadow resources (b1, t0-t2, s0). Falls back to disabled CB if no shadow manager.
+        // Binds shadow resources (b1, t0-t2, s0). Falls back to ShadowMapComponent::BindDisabled if no shadow manager.
         void BindShadow();
 
         PhongCBData     cbData{};
         rhi::GpuBuffer* phongCB        = nullptr;
-        ShadowCBData    shadowCBData{};
-        rhi::GpuBuffer* shadowParamsCB = nullptr;
     };
 }

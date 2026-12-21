@@ -13,7 +13,7 @@
 #include "../rhi_resources.hpp"
 #include "../rhi_enums.hpp"
 
-namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; }
+namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; class SamplerState; }
 
 namespace val_cg::rhi::metal {
 
@@ -97,8 +97,10 @@ namespace val_cg::rhi::metal {
         float clearDepth      = 1.f;
     };
 
-    // Planned (E): MTL::SamplerState* sampler.
     class MetalSampler : public GpuSampler {
+    public:
+        // Shared, owned by the device's sampler cache
+        MTL::SamplerState* sampler = nullptr;
     };
 
 }

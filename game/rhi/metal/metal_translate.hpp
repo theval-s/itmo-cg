@@ -109,6 +109,31 @@ namespace val_cg::rhi::metal {
         return MTL::CompareFunctionLess;
     }
 
+    // ---- Samplers ---------------------------------------------------------------------
+    // D3D11 packs min/mag/mip filtering into ONE enum (D3D11_FILTER_MIN_MAG_MIP_LINEAR...);
+    // Metal sets each separately on MTL::SamplerDescriptor
+    //   RHI Filter    D3D11                                   Metal min/mag   + compare func
+    //   Point         MIN_MAG_MIP_POINT                       Nearest         —
+    //   Linear        MIN_MAG_MIP_LINEAR                      Linear          —
+    //   Comparison    COMPARISON_MIN_MAG_LINEAR_MIP_POINT     Linear          ToMTL(desc.compare)
+    inline MTL::SamplerMinMagFilter ToMTLMinMag(Filter f) {
+        return f == Filter::Point ? MTL::SamplerMinMagFilterNearest : MTL::SamplerMinMagFilterLinear;
+    }
+
+    inline MTL::SamplerAddressMode ToMTL(AddressMode a) {
+        switch (a) {
+            case AddressMode::Wrap:   return MTL::SamplerAddressModeRepeat;
+            case AddressMode::Clamp:  return MTL::SamplerAddressModeClampToEdge;
+            case AddressMode::Border: return MTL::SamplerAddressModeClampToBorderColor;
+        }
+        return MTL::SamplerAddressModeRepeat;
+    }
+
+    // D3D11 takes any float4 border colour; Metal offers only three fixed ones
+    inline MTL::SamplerBorderColor ToMTLBorder(float grey) {
+        return grey >= 0.5f ? MTL::SamplerBorderColorOpaqueWhite : MTL::SamplerBorderColorOpaqueBlack;
+    }
+
     inline MTL::BlendFactor ToMTL(BlendFactor b) {
         switch (b) {
             case BlendFactor::Zero:        return MTL::BlendFactorZero;

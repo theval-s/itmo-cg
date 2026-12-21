@@ -111,6 +111,19 @@ namespace val_cg::rhi::metal {
 
         // Called before every draw, we pass dynamic cbs as setVertexBytes or setFragmentBytes at draw time
         void FlushConstantBuffers();
+
+        // ---- Textures and samplers ----
+        // RHI SetTexture(stage, n) → [[texture(n)]], SetSampler(stage, n) → [[sampler(n)]].
+        // Buffers, textures and samplers are THREE separate tables per stage in Metal
+        static constexpr int MAX_TEXTURE_SLOTS = 16;
+        static constexpr int MAX_SAMPLER_SLOTS = 16;
+        MetalTexture* vertexTextures  [MAX_TEXTURE_SLOTS] = {};
+        MetalTexture* fragmentTextures[MAX_TEXTURE_SLOTS] = {};
+        MetalSampler* vertexSamplers  [MAX_SAMPLER_SLOTS] = {};
+        MetalSampler* fragmentSamplers[MAX_SAMPLER_SLOTS] = {};
+
+        // Called before every draw
+        void FlushTexturesAndSamplers();
     };
 
 }
