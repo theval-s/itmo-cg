@@ -350,9 +350,28 @@ namespace val_cg::rhi::metal {
         return mtex;
     }
 
-    GpuRenderTarget* MetalDevice::CreateRenderTarget(const TextureDesc&, GpuTexture** outTexture) {
-        if (outTexture) *outTexture = Own<MetalTexture>(textures);   // G: same MTL::Texture as the RT
-        return Own<MetalRenderTarget>(renderTargets);
+    GpuRenderTarget* MetalDevice::CreateRenderTarget(const TextureDesc& desc, GpuTexture** outTexture) {
+        auto* rt = Own<MetalRenderTarget>(renderTargets);
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+
+        MTL::TextureDescriptor* td = MTL::TextureDescriptor::texture2DDescriptor(
+            ToMTL(desc.format), desc.width, desc.height, false);
+
+        td->setUsage(MTL::TextureUsageRenderTarget | MTL::TextureUsageShaderRead);
+        td->setStorageMode(MTL::StorageModePrivate);
+        auto tex = device->newTexture(td);
+        if (tex)
+        {
+            ownedTextures.push_back(tex);
+            rt->texture = tex;
+            if (outTexture) {
+                auto* t = Own<MetalTexture>(textures);
+                t->texture = rt->texture;   // not a copy
+                *outTexture = t;
+            }
+        }
+        pool->release();
+        return rt;
     }
 
     // D3D11 makes ONE R32_TYPELESS texture and two view of it.

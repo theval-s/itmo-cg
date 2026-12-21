@@ -153,8 +153,10 @@ namespace val_cg {
         cmd->SetTexture(rhi::ShaderStage::Pixel, 0, gbuffer.DiffuseSpec());
         cmd->SetTexture(rhi::ShaderStage::Pixel, 1, gbuffer.Normal());
         cmd->SetTexture(rhi::ShaderStage::Pixel, 2, dev->GetDepthTexture());
-        if (shadowManager)
+        if (shadowManager) {
             cmd->SetSampler(rhi::ShaderStage::Pixel, 0, shadowManager->GetShadowSampler());
+            shadowManager->BindShadowSRVsDeferred(cmd, 3);
+        }
 
         rhi::GpuRenderTarget* bb = dev->GetBackbuffer();
         cmd->SetRenderTargets(&bb, 1, nullptr);  // read depth as SRV, not as target
@@ -206,18 +208,15 @@ namespace val_cg {
                 cb.lightViewProj2 = vps[2].Transpose();
                 cb.cascadeSplits  = {splits[0], splits[1], splits[2], 0.f};
                 cb.shadowsEnabled = 1;
-                shadowManager->BindShadowSRVsDeferred(cmd, 3);  // t3-t5
             }
 
             UpdateLightingCB(cb);
             cmd->Draw(4);
-
-            if (ld.type == LightDirectional && shadowManager)
-                cmd->UnbindTextures(rhi::ShaderStage::Pixel, 3, 3);
         }
 
-        // Unbind G-buffer + depth SRVs so the depth texture can be re-bound as DSV.
-        cmd->UnbindTextures(rhi::ShaderStage::Pixel, 0, 3);
+        // Unbind G-buffer + depth (t0-t2) so the depth texture can be re-bound as DSV, and
+        // the cascades (t3-t5) so next frame's shadow pass doesn't see them bound.
+        cmd->UnbindTextures(rhi::ShaderStage::Pixel, 0, 6);
     }
 
     // -------------------------------------------------------------------------
