@@ -222,7 +222,7 @@ namespace val_cg::rhi::metal {
                 vd->attributes()->object(i)->setOffset(key.attributes[i].second);
                 vd->attributes()->object(i)->setBufferIndex(VERTEX_BUFFER_INDEX);
             }
-            vd->layouts()->object(VERTEX_BUFFER_INDEX)->setStride(key.stride);
+            vd->layouts()->object(VERTEX_BUFFER_INDEX)->setStride(MTL::BufferLayoutStrideDynamic);
             rpd->setVertexDescriptor(vd);
         }
 

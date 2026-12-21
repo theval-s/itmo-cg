@@ -59,7 +59,7 @@ namespace val_cg::rhi::metal {
         if (!needsEncoder) return;
         renderEncoder = cmdBuf->renderCommandEncoder(rpd);
         renderEncoder->setViewport(MTL::Viewport(viewport[0], viewport[1], viewport[2], viewport[3], 0.0, 1.0));
-        if (vertexBuffer && vertexBuffer->buffer) renderEncoder->setVertexBuffer(vertexBuffer->buffer,0,VERTEX_BUFFER_INDEX);
+        if (vertexBuffer && vertexBuffer->buffer) renderEncoder->setVertexBuffer(vertexBuffer->buffer,0, vertexStride, VERTEX_BUFFER_INDEX);
         ApplyPipeline();   // a fresh encoder has NO pipeline bound
     }
 
@@ -205,7 +205,7 @@ namespace val_cg::rhi::metal {
         vertexStride = stride;
         if (renderEncoder && vertexBuffer && vertexBuffer->buffer)
         {
-            renderEncoder->setVertexBuffer(vertexBuffer->buffer, 0, VERTEX_BUFFER_INDEX);
+            renderEncoder->setVertexBuffer(vertexBuffer->buffer, 0, stride, VERTEX_BUFFER_INDEX);
         }
     }
     void MetalCommandList::SetIndexBuffer(GpuBuffer* ib, IndexFormat format)
@@ -359,13 +359,6 @@ namespace val_cg::rhi::metal {
         if (!pipeline || !pipeline->pso) return;
         if (!indexBuffer || !indexBuffer->buffer) return;
 
-        // In D3D11 the stride is in vertex buffer, in Metal it's baked into the pipeline
-        if (pipeline->stride && vertexStride != pipeline->stride && !strideWarned) {
-            std::cerr << "[Metal] vertex stride mismatch: SetVertexBuffer " << vertexStride
-                      << " vs pipeline layout " << pipeline->stride << "\n";
-            strideWarned = true;
-        }
-
         FlushConstantBuffers();
         FlushTexturesAndSamplers();
         renderEncoder->drawIndexedPrimitives(ToMTL(pipeline->topology),
@@ -381,7 +374,36 @@ namespace val_cg::rhi::metal {
     void MetalCommandList::CopyStructureCount(GpuBuffer*, unsigned, GpuBuffer*) {}
     void MetalCommandList::CopyBuffer(GpuBuffer*, GpuBuffer*) {}
 
-    void MetalCommandList::UnbindTextures(ShaderStage, unsigned, int) {}
+    void MetalCommandList::UnbindTextures(ShaderStage stage, unsigned start, int count)
+    {
+        if (start + count > MAX_TEXTURE_SLOTS) count = MAX_TEXTURE_SLOTS - start;
+        switch (stage)
+        {
+        case ShaderStage::Vertex:
+            {
+                for (int i = start; i < start + count; i++)
+                {
+                    vertexTextures[i] = nullptr;
+                    if (renderEncoder) renderEncoder->setVertexTexture(nullptr, i);
+                }
+                break;
+            }
+        case ShaderStage::Pixel:
+            {
+                for (int i = start; i < start + count; i++)
+                {
+                    fragmentTextures[i] = nullptr;
+                    if (renderEncoder) renderEncoder->setFragmentTexture(nullptr, i);
+                }
+                break;
+            }
+        case ShaderStage::Compute:
+            {
+                std::cerr << "Compute shader stage texture unbinding not implemented\n";
+                break;
+            }
+        }
+    }
     void MetalCommandList::UnbindComputeUAVs(unsigned, int) {}
 
 }
