@@ -7,6 +7,7 @@
 #pragma once
 #include "../command_list.hpp"
 #include "metal_resources.hpp"
+#include <dispatch/dispatch.h>
 
 namespace NS  { class AutoreleasePool; }
 namespace CA  { class MetalLayer; class MetalDrawable; }
@@ -19,6 +20,21 @@ namespace val_cg::rhi::metal {
     public:
         // All three are owned by the device and outlive the command list.
         MetalCommandList(MTL::CommandQueue* queue, CA::MetalLayer* layer, MetalRenderTarget* backbuffer);
+        ~MetalCommandList() override
+        {
+            if (frameSemaphore)
+            {
+                for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+                {
+                    dispatch_semaphore_wait(frameSemaphore, DISPATCH_TIME_FOREVER);
+                }
+                for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+                {
+                    dispatch_semaphore_signal(frameSemaphore);
+                }
+                os_release(frameSemaphore);
+            }
+        }
 
         // Called by MetalDevice::Present: flush pending clears, end the open encoder,
         // present the drawable, commit, drain the frame's autorelease pool.
@@ -72,6 +88,17 @@ namespace val_cg::rhi::metal {
         // open + immediately end an encoder for them. Called before targets change and at EndFrame.
         void FlushPendingClears();
 
+        // VAL_CAPTURE_FRAME=N (+ MTL_CAPTURE_ENABLED=1): write frame N to ./capture_frameN.gputrace.
+        void BeginCaptureIfRequested();
+        void EndCaptureIfActive();
+        int  frameIndex   = 0;
+
+        // Wait at frame start, signal when the frame's last command buffer completes.
+        static constexpr int MAX_FRAMES_IN_FLIGHT = 3;
+        dispatch_semaphore_t frameSemaphore = nullptr;
+        int  captureFrame = -1;
+        bool capturing    = false;
+
         // ---- Owned by the device ----
         MTL::CommandQueue* queue      = nullptr;
         CA::MetalLayer*    layer      = nullptr;
@@ -82,8 +109,7 @@ namespace val_cg::rhi::metal {
         MTL::CommandBuffer*        cmdBuf        = nullptr;
         CA::MetalDrawable*         drawable      = nullptr;
         MTL::RenderCommandEncoder* renderEncoder = nullptr;  // non-null = a render pass is open
-        // H: at most ONE of the three encoders is open at a time (a command buffer encodes
-        // sequentially). Opening one kind must end whichever other kind is open.
+        // At most one of the three encoders is open at a time.
         MTL::ComputeCommandEncoder* computeEncoder = nullptr;
         MTL::BlitCommandEncoder*    blitEncoder    = nullptr;
 
@@ -141,9 +167,8 @@ namespace val_cg::rhi::metal {
         MetalShader* computeShader = nullptr;
         MetalBuffer* computeCBs [MAX_CB_SLOTS]     = {};   // SetConstantBuffer(Compute, n)
         MetalBuffer* computeUAVs[MAX_BUFFER_RANGE] = {};   // SetComputeUAV(n)
-        MetalTexture* computeTextures[MAX_TEXTURE_SLOTS] = {}; // I: SetTexture(Compute, n)
-        // SetComputeUAV's initialCount, waiting to be applied to that UAV's counter before
-        // the next Dispatch. NO_RESET = keep the current value.
+        MetalTexture* computeTextures[MAX_TEXTURE_SLOTS] = {};
+        // SetComputeUAV's initialCount, applied before the next Dispatch.
         static constexpr unsigned NO_RESET = 0xffffffffu;
         unsigned     pendingCounterReset[MAX_BUFFER_RANGE] = {
             NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET};

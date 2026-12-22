@@ -4,6 +4,9 @@
 #include "metal_command_list.hpp"
 #include "metal_translate.hpp"
 #include <iostream>
+#include <string>
+#include <filesystem>
+#include <cstdlib>
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
@@ -12,14 +15,53 @@ namespace val_cg::rhi::metal {
 
     MetalCommandList::MetalCommandList(MTL::CommandQueue* queue, CA::MetalLayer* layer,
                                        MetalRenderTarget* backbuffer)
-        : queue(queue), layer(layer), backbuffer(backbuffer) {}
+        : queue(queue), layer(layer), backbuffer(backbuffer) {
+        // VAL_CAPTURE_FRAME=120 specifies the 120th frame to be captured
+        if (const char* f = std::getenv("VAL_CAPTURE_FRAME")) captureFrame = std::atoi(f);
+        frameSemaphore = dispatch_semaphore_create(MAX_FRAMES_IN_FLIGHT);
+    }
 
-    // ---------------------------------------------------------------- lifecycle (yours)
+    // ---------------------------------------------------------------- GPU capture
+
+    void MetalCommandList::BeginCaptureIfRequested() {
+        if (frameIndex != captureFrame) return;
+        auto* mgr = MTL::CaptureManager::sharedCaptureManager();
+        if (!mgr->supportsDestination(MTL::CaptureDestinationGPUTraceDocument)) {
+            std::cerr << "[capture] unavailable: run with MTL_CAPTURE_ENABLED=1\n";
+            return;
+        }
+        const std::string out = "./capture_frame" + std::to_string(frameIndex) + ".gputrace";
+        std::error_code ec;
+        std::filesystem::remove_all(out, ec);   // capture fails if the file exists
+
+        auto* desc = MTL::CaptureDescriptor::alloc()->init();
+        desc->setCaptureObject(queue);
+        desc->setDestination(MTL::CaptureDestinationGPUTraceDocument);
+        desc->setOutputURL(NS::URL::fileURLWithPath(NS::String::string(out.c_str(), NS::UTF8StringEncoding)));
+        NS::Error* err = nullptr;
+        capturing = mgr->startCapture(desc, &err);
+        desc->release();
+        if (capturing) std::cout << "[capture] frame " << frameIndex << " -> " << out << "\n";
+        else std::cerr << "[capture] failed: " << (err ? err->localizedDescription()->utf8String() : "?") << "\n";
+    }
+
+    void MetalCommandList::EndCaptureIfActive() {
+        if (!capturing) return;
+        MTL::CaptureManager::sharedCaptureManager()->stopCapture();
+        capturing = false;
+    }
+
+    // ---------------------------------------------------------------- lifecycle
 
     void MetalCommandList::BeginFrameIfNeeded() {
         if (cmdBuf) return;
         // if pool, drawable and texture exist - we only create cmdBuf (to handle mid frame cmdbuf refresh)
-        if (!framePool) framePool = NS::AutoreleasePool::alloc()->init();
+        if (!framePool)
+        {
+            dispatch_semaphore_wait(frameSemaphore, DISPATCH_TIME_FOREVER);
+            framePool = NS::AutoreleasePool::alloc()->init();
+            BeginCaptureIfRequested();
+        }
         cmdBuf = queue->commandBuffer();
         if (!drawable) drawable = layer->nextDrawable();
         if (!drawable) return;
@@ -144,9 +186,18 @@ namespace val_cg::rhi::metal {
         if (!cmdBuf) cmdBuf = queue->commandBuffer();
         if (drawable)
         {
+            cmdBuf->addCompletedHandler([sem = frameSemaphore](MTL::CommandBuffer*) {
+                dispatch_semaphore_signal(sem);
+            });
             cmdBuf->presentDrawable(drawable);
             cmdBuf->commit();
+        } else if (framePool)
+        {
+            dispatch_semaphore_signal(frameSemaphore);
         }
+
+        EndCaptureIfActive();
+        ++frameIndex;
 
         if (framePool) framePool->release();
         cmdBuf = nullptr;

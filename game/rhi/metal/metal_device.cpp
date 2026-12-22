@@ -6,6 +6,7 @@
 #include "utils/image_loader.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <Foundation/Foundation.hpp>
@@ -111,12 +112,51 @@ namespace val_cg::rhi::metal {
             else
                 buf->buffer = device->newBuffer(desc.byteWidth, MTL::ResourceStorageModeShared);
         }
-        if (desc.readback) buf->commandList = commandList.get();   // I: see MetalBuffer::Readback
+        if (desc.readback) buf->commandList = commandList.get();
         if (desc.append)
         {
             buf->counter = device->newBuffer(4, MTL::ResourceStorageModeShared);
         }
         return buf;
+    }
+
+    MTL::Library* MetalDevice::LoadLibrary(const std::filesystem::path& source) {
+        namespace fs = std::filesystem;
+        fs::path compiled = source;
+        compiled.replace_extension("metallib");
+
+        // FORCE_SHADER_COMP=1 forces runtime compilation
+        const bool forceSource = std::getenv("FORCE_SHADER_COMP") != nullptr;
+        std::error_code ec;
+        const bool useCompiled = !forceSource && fs::exists(compiled, ec) &&
+            (!fs::exists(source, ec) || fs::last_write_time(compiled, ec) >= fs::last_write_time(source, ec));
+
+        NS::Error* err = nullptr;
+        MTL::Library* lib = nullptr;
+
+        if (useCompiled)
+        {
+            lib = device->newLibrary(NS::String::string(compiled.c_str(),NS::UTF8StringEncoding), &err);
+            if (!lib)
+            {
+                std::cerr<< "Failed to open compiled lib, error: " + std::string(err->localizedDescription()->utf8String());
+            }
+        }
+
+        if (!lib)
+        {
+            std::ifstream file(source);
+            if (!file.is_open())
+                throw std::runtime_error("failed to open file " + source.string());
+            std::stringstream res{};
+            res << file.rdbuf();
+            auto nsstr = NS::String::string(res.str().c_str(), NS::UTF8StringEncoding);
+            lib = device->newLibrary(nsstr, nullptr, &err);
+            if (!lib)
+                throw std::runtime_error("Failed to compile " + source.string() + ": " +
+                                         err->localizedDescription()->utf8String());
+        }
+        return lib;
     }
 
     GpuShader* MetalDevice::CreateShader(const char* path, const char* func, ShaderStage stage) {
@@ -126,37 +166,16 @@ namespace val_cg::rhi::metal {
         }
 
         NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
-        auto shader = Own<MetalShader>(shaders);            // C.3 (+ library-per-file cache)
+        auto shader = Own<MetalShader>(shaders);
         std::filesystem::path p(path);
         p = p.parent_path()/"metal"/ p.stem();
         p.replace_extension("metal");
         std::cout << "Creating shader from path: "  << p.string() << std::endl;
 
-        if (!libraryCache.contains({p.string()}))
+        if (!libraryCache.contains(p.string()))
         {
-            NS::Error* err = nullptr;
-
-            //this is for precompiled .metallib lol
-            //auto lib = device->newLibrary(NS::String::string(p.c_str(),NS::UTF8StringEncoding), &err);
-
-            std::ifstream file(p);
-            if (!file.is_open())
-            {
-                pool->release();
-                throw std::runtime_error("failed to open file " + p.string());
-            }
-            std::stringstream res{};
-            res << file.rdbuf();
-            auto nsstr = NS::String::string(res.str().c_str(), NS::UTF8StringEncoding);
-            auto* lib = device->newLibrary(nsstr, nullptr, &err);
-
-            if (!lib)
-            {
-                std::string error = err->localizedDescription()->utf8String();
-                pool->release();
-                throw std::runtime_error("Failed to compile lib, error: " + error);
-            }
-            libraryCache[{p.string()}] = lib;
+            try { libraryCache[p.string()] = LoadLibrary(p); }
+            catch (...) { pool->release(); throw; }
         }
 
         shader->function = libraryCache[p.string()]->newFunction(NS::String::string(func, NS::UTF8StringEncoding));

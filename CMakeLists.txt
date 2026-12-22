@@ -61,6 +61,35 @@ elseif(APPLE)
     target_include_directories(itmo_cg PRIVATE external/metal-cpp-main external/metal-cpp-extensions)
     target_link_libraries(itmo_cg "-framework Foundation" "-framework AppKit"
                                   "-framework QuartzCore" "-framework Metal")
+
+    # Precompiled shaders: shaders/metal/X.metal -> X.metallib next to it
+    execute_process(COMMAND xcrun -sdk macosx -f metal RESULT_VARIABLE METAL_NOT_FOUND
+                    OUTPUT_QUIET ERROR_QUIET)
+    if(METAL_NOT_FOUND)
+        message(WARNING "Metal toolchain not found: shaders compile at runtime only "
+                        "(xcodebuild -downloadComponent MetalToolchain)")
+    else()
+        message(STATUS "Compiling .metal shaders")
+        file(GLOB METAL_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/metal/*.metal)
+        set(METAL_LIBS)
+        foreach(src ${METAL_SOURCES})
+            get_filename_component(name ${src} NAME_WE)
+            set(air ${CMAKE_BINARY_DIR}/metal/${name}.air)
+            set(lib ${CMAKE_SOURCE_DIR}/shaders/metal/${name}.metallib)
+            add_custom_command(OUTPUT ${lib}
+                    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/metal
+                    # Debug: keep the source in the lib so Xcode's GPU capture can show it.
+                    COMMAND xcrun -sdk macosx metal $<$<CONFIG:Debug>:-gline-tables-only$<SEMICOLON>-frecord-sources>
+                            -c ${src} -o ${air}
+                    COMMAND xcrun -sdk macosx metallib ${air} -o ${lib}
+                    DEPENDS ${src}
+                    COMMENT "metal ${name}"
+                    VERBATIM COMMAND_EXPAND_LISTS)
+            list(APPEND METAL_LIBS ${lib})
+        endforeach()
+        add_custom_target(metal_shaders DEPENDS ${METAL_LIBS})
+        add_dependencies(itmo_cg metal_shaders)
+    endif()
 else()
     message(FATAL_ERROR "No support")
 endif()

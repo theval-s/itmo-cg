@@ -2,6 +2,7 @@
 // Metal backend — GraphicsDevice implementation.
 //
 #pragma once
+#include <filesystem>
 #include <array>
 #include <map>
 #include <memory>
@@ -76,6 +77,8 @@ namespace val_cg::rhi::metal {
         //   key   : the .metal path
         //   value : MTL::Library*, needs releasing
         std::unordered_map<std::string, MTL::Library*> libraryCache;
+        // For precompiled .metallib shaders. Falls back to .metal if .metallib is old
+        MTL::Library* LoadLibrary(const std::filesystem::path& source);
         // Shader cache — the RHI promises "identical requests return the same object".
         //   key   : (original path as the engine passed it, entry point name, stage)
         //   value : MetalShader*, non-owning
