@@ -464,6 +464,8 @@ namespace val_cg::rhi::metal {
     }
     void MetalCommandList::SetBufferSRV(ShaderStage stage, unsigned slot, GpuBuffer* buf)
     {
+        if (slot >= MAX_BUFFER_RANGE)
+            throw std::runtime_error("Buffer SRV slot out of range: " + std::to_string(slot));
         switch (stage)
         {
         case ShaderStage::Vertex:
@@ -611,12 +613,10 @@ namespace val_cg::rhi::metal {
                 for (int i = start; i < start + count; i++)
                 {
                     vertexTextures[i] = nullptr;
+                    if (renderEncoder) renderEncoder->setVertexTexture(nullptr, i);
+                    if (i >= MAX_BUFFER_RANGE) continue;   // texture slots outnumber buffer SRV slots
                     vertexBufferSRVs[i] = nullptr;
-                    if (renderEncoder)
-                    {
-                        renderEncoder->setVertexTexture(nullptr, i);
-                        renderEncoder->setVertexBuffer(nullptr, 0, SRV_BUFFER_BASE+i);
-                    }
+                    if (renderEncoder) renderEncoder->setVertexBuffer(nullptr, 0, SRV_BUFFER_BASE+i);
 
                 }
                 break;
@@ -626,12 +626,10 @@ namespace val_cg::rhi::metal {
                 for (int i = start; i < start + count; i++)
                 {
                     fragmentTextures[i] = nullptr;
+                    if (renderEncoder) renderEncoder->setFragmentTexture(nullptr, i);
+                    if (i >= MAX_BUFFER_RANGE) continue;
                     fragmentBufferSRVs[i] = nullptr;
-                    if (renderEncoder)
-                    {
-                        renderEncoder->setFragmentTexture(nullptr, i);
-                        renderEncoder->setFragmentBuffer(nullptr, 0, SRV_BUFFER_BASE+i);
-                    }
+                    if (renderEncoder) renderEncoder->setFragmentBuffer(nullptr, 0, SRV_BUFFER_BASE+i);
                 }
                 break;
             }

@@ -218,7 +218,6 @@ namespace val_cg::rhi::metal {
             key.attributes.emplace_back(a.format, offset);
             running = std::max(running, offset + ByteSize(a.format));
         }
-        key.stride = running;
 
         key.numColorTargets = desc.numColorTargets;
         for (int i = 0; i < desc.numColorTargets; i++) key.colorFormats[i] = desc.colorFormats[i];
@@ -316,7 +315,6 @@ namespace val_cg::rhi::metal {
         const RenderPipelineKey key = MakePipelineKey(desc);
         pipe->pso    = GetPipelineState(key);
         pipe->dss    = GetDepthStencilState(desc.depth);
-        pipe->stride = key.stride;
 
         // Encoder/draw state: just saved, applied by the command list at bind time.
         pipe->cull                 = desc.raster.cull;

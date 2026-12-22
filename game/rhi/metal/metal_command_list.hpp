@@ -123,14 +123,12 @@ namespace val_cg::rhi::metal {
         // ---- Geometry ----
 
         MetalBuffer* vertexBuffer = nullptr;
-        unsigned     vertexStride = 0;      // Metal takes stride from the pipelines vertex
-                                            // descriptor, kept only to cross-check it there
+        unsigned     vertexStride = 0;      // passed per bind (layout stride is dynamic)
         MetalBuffer* indexBuffer  = nullptr;   // no bind call in Metal, we pass an argument to drawIndexedPrimitives
         IndexFormat  indexFormat  = IndexFormat::Uint32;
 
         // ---- Pipeline ----
         MetalPipeline* pipeline = nullptr;
-        bool           strideWarned = false;   // print the stride mismatch only once
 
         // Push PSO + encoder state onto the open encoder
         void ApplyPipeline();

@@ -94,7 +94,6 @@ namespace val_cg::rhi::metal {
         //             vs, ps            shaders are deduplicated by CreateShader
         //             attributes        (format, resolved byte offset) per attribute, in order;
         //                               semantic names are NOT in it (Metal matches by index)
-        //             stride            computed from the attributes
         //             colorFormats[0..numColorTargets), numColorTargets, depthFormat
         //             blend             blending is per-attachment pipeline state in Metal
         //           NOT in the key: raster (cull/fill/bias/clip), depth-stencil, topology —
@@ -106,7 +105,6 @@ namespace val_cg::rhi::metal {
             const GpuShader* vs = nullptr;
             const GpuShader* ps = nullptr;
             std::vector<std::pair<VertexFormat, unsigned>> attributes;   // (format, offset)
-            unsigned stride = 0;
             std::array<TextureFormat, PipelineDesc::MAX_COLOR_TARGETS> colorFormats{};
             int numColorTargets = 0;
             TextureFormat depthFormat = TextureFormat::None;

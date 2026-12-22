@@ -75,8 +75,6 @@ namespace val_cg::rhi::metal {
         int               depthBias = 0;
         float             slopeScaledDepthBias = 0.f;
         PrimitiveTopology topology  = PrimitiveTopology::TriangleList;
-
-        unsigned          stride    = 0;   // computed vertex stride, for the SetVertexBuffer cross-check
     };
 
     // MTL::Texture* texture. A render/depth target and its sampleable
