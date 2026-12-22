@@ -13,7 +13,7 @@
 #include "../rhi_resources.hpp"
 #include "../rhi_enums.hpp"
 
-namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; class SamplerState; }
+namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; class SamplerState; class ComputePipelineState; }
 
 namespace val_cg::rhi::metal {
 
@@ -21,23 +21,36 @@ namespace val_cg::rhi::metal {
     // Constant buffers keep their RHI slot n (0..7), vertex is in the end just because I said so
     inline constexpr unsigned VERTEX_BUFFER_INDEX = 30;
 
-    // Planned (C.3): MTL::Function* function; ShaderStage stage;
-    //                threadgroup size for compute kernels (H) — the RHI doesn't carry it.
+    // The other buffer kinds share the SAME per-stage [[buffer(n)]] table as the constant
+    // buffers, so each gets its own range. D3D11 had separate b/t/u
+    // registers; Metal has one buffer table per stage.
+    //   SetConstantBuffer(stage, n)  -> buffer(n)        n < 8
+    //   SetBufferSRV(stage, n)       -> buffer(8 + n)    HLSL StructuredBuffer   tN
+    //   SetComputeUAV(n)             -> buffer(16 + n)   HLSL RW/AppendStructuredBuffer uN
+    //   append counter of UAV n      -> buffer(24 + n)   the hidden counter, made explicit
+    inline constexpr unsigned SRV_BUFFER_BASE     = 8;
+    inline constexpr unsigned UAV_BUFFER_BASE     = 16;
+    inline constexpr unsigned COUNTER_BUFFER_BASE = 24;
+    inline constexpr unsigned MAX_BUFFER_RANGE    = 8;   // slots per range above
+
     class MetalShader : public GpuShader {
     public:
         ShaderStage stage{};
         MTL::Function* function = nullptr;
+
+        MTL::ComputePipelineState* computePso = nullptr;
+        unsigned threadsPerGroup = 1;
+
         ~MetalShader() override;
     };
 
-    // Planned (C.2 / C.7): MTL::Buffer* buffer; bool dynamic;
-    //                      std::vector<std::byte> cpuCopy (dynamic CBs, sent with setBytes);
-    //                      append counter buffer (H).
     class MetalBuffer : public GpuBuffer {
     public:
         MTL::Buffer* buffer{};
         std::vector<std::byte> cpuCopy {}; //for dynamic buffers
         bool dynamic{};
+        // D3D11's append/consume counter, a separate 4-byte buf for desc.append
+        MTL::Buffer* counter = nullptr;
         void Update(const void* buf, size_t cnt) override
         {
             if (dynamic)
@@ -45,7 +58,7 @@ namespace val_cg::rhi::metal {
                 cpuCopy.resize(cnt); // or just check that cnt == cpuCopy.size()?
                 memcpy(cpuCopy.data(), buf, cnt);
             }
-        }     // C.7
+        }
         void Readback(void*, size_t) override {}         // I: commit + waitUntilCompleted + memcpy
         ~MetalBuffer() override;
     };
@@ -69,7 +82,7 @@ namespace val_cg::rhi::metal {
         unsigned          stride    = 0;   // computed vertex stride, for the SetVertexBuffer cross-check
     };
 
-    // Planned (C.2): MTL::Texture* texture. A render/depth target and its sampleable
+    // MTL::Texture* texture. A render/depth target and its sampleable
     // GpuTexture wrap the SAME MTL::Texture (Metal has no separate views to create).
     class MetalTexture : public GpuTexture {
     public:
@@ -92,7 +105,7 @@ namespace val_cg::rhi::metal {
 
     class MetalDepthTarget : public GpuDepthTarget {
     public:
-        MTL::Texture* texture = nullptr;   // scene depth: step 3; shadow cascades: phase F
+        MTL::Texture* texture = nullptr;
         bool  hasPendingClear = false;
         float clearDepth      = 1.f;
     };

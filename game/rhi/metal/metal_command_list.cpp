@@ -29,6 +29,7 @@ namespace val_cg::rhi::metal {
     void MetalCommandList::EnsureRenderEncoder() {
         if (renderEncoder) return;
         BeginFrameIfNeeded();
+        EndEncoder(); //only one can be opened
 
         bool needsEncoder = false;
         auto* rpd = MTL::RenderPassDescriptor::renderPassDescriptor();
@@ -63,11 +64,45 @@ namespace val_cg::rhi::metal {
         ApplyPipeline();   // a fresh encoder has NO pipeline bound
     }
 
-    void MetalCommandList::EndEncoder() {
-        if (!renderEncoder) return;
+    void MetalCommandList::EnsureComputeEncoder()
+    {
+        if (computeEncoder) return;
+        BeginFrameIfNeeded();
+        EndEncoder();
 
-        renderEncoder->endEncoding();
-        renderEncoder = nullptr;
+        computeEncoder = cmdBuf->computeCommandEncoder();
+    }
+
+    void MetalCommandList::EnsureBlitEncoder()
+    {
+        if (blitEncoder) return;
+        BeginFrameIfNeeded();
+        EndEncoder();
+
+        blitEncoder = cmdBuf->blitCommandEncoder();
+    }
+
+    void MetalCommandList::EndEncoder() {
+        if (!renderEncoder && !computeEncoder && !blitEncoder) return;
+
+        if (renderEncoder)
+        {
+            renderEncoder->endEncoding();
+            renderEncoder = nullptr;
+            return;
+        }
+        if (computeEncoder)
+        {
+            computeEncoder->endEncoding();
+            computeEncoder = nullptr;
+            return;
+        }
+        if (blitEncoder)
+        {
+            blitEncoder->endEncoding();
+            blitEncoder = nullptr;
+            return;
+        }
     }
 
     void MetalCommandList::FlushPendingClears() {
@@ -232,7 +267,7 @@ namespace val_cg::rhi::metal {
                 }
             case ShaderStage::Compute:
                 {
-                    std::cerr << "Compute shader stage not implemented";
+                    computeCBs[slot] = static_cast<MetalBuffer*>(cb);
                     break;
                 }
         }
@@ -266,6 +301,25 @@ namespace val_cg::rhi::metal {
                     renderEncoder->setFragmentBuffer(fcb->buffer, 0, i);
                 }
             }
+        }
+    }
+
+    void MetalCommandList::FlushSRVs()
+    {
+        for (int i = 0; i < MAX_BUFFER_RANGE; i++)
+        {
+            auto* vb = vertexBufferSRVs[i];
+            if (vb)
+            {
+                renderEncoder->setVertexBuffer(vb->buffer, 0, SRV_BUFFER_BASE + i);
+            }
+
+            auto fb = fragmentBufferSRVs[i];
+            if (fb)
+            {
+                renderEncoder->setFragmentBuffer(fb->buffer, 0, SRV_BUFFER_BASE + i);
+            }
+
         }
     }
 
@@ -341,7 +395,27 @@ namespace val_cg::rhi::metal {
             }
         }
     }
-    void MetalCommandList::SetBufferSRV(ShaderStage, unsigned, GpuBuffer*) {}
+    void MetalCommandList::SetBufferSRV(ShaderStage stage, unsigned slot, GpuBuffer* buf)
+    {
+        switch (stage)
+        {
+        case ShaderStage::Vertex:
+            {
+                vertexBufferSRVs[slot] = static_cast<MetalBuffer*>(buf);
+                break;
+            }
+        case ShaderStage::Pixel:
+            {
+                fragmentBufferSRVs[slot] = static_cast<MetalBuffer*>(buf);
+                break;
+            }
+        case ShaderStage::Compute:
+            {
+                std::cerr << "Compute shader srv binding not implemented\n";
+                break;
+            }
+        }
+    }
 
     void MetalCommandList::Draw(unsigned vertexCount, unsigned startVertex)
     {
@@ -349,6 +423,7 @@ namespace val_cg::rhi::metal {
         if (!renderEncoder) return;
         if (!pipeline || !pipeline->pso) return;
         FlushConstantBuffers();
+        FlushSRVs();
         FlushTexturesAndSamplers();
         renderEncoder->drawPrimitives(ToMTL(pipeline->topology), startVertex, vertexCount);
     }
@@ -360,19 +435,97 @@ namespace val_cg::rhi::metal {
         if (!indexBuffer || !indexBuffer->buffer) return;
 
         FlushConstantBuffers();
+        FlushSRVs();
         FlushTexturesAndSamplers();
         renderEncoder->drawIndexedPrimitives(ToMTL(pipeline->topology),
             indexCount, ToMTL(indexFormat),
             indexBuffer->buffer, startIndex*ByteSize(indexFormat),
             1, baseVertex, 0);
     }
-    void MetalCommandList::DrawIndexedInstancedIndirect(GpuBuffer*, unsigned) {}
+    void MetalCommandList::DrawIndexedInstancedIndirect(GpuBuffer* args, unsigned argsOffset)
+    {
+        auto* mtlBufArgs = static_cast<MetalBuffer*>(args);
+        EnsureRenderEncoder();
+        if (!renderEncoder) return;
+        if (!pipeline || !pipeline->pso) return;
+        if (!indexBuffer || !indexBuffer->buffer) return;
 
-    void MetalCommandList::SetComputeShader(GpuShader*) {}
-    void MetalCommandList::SetComputeUAV(unsigned, GpuBuffer*, unsigned) {}
-    void MetalCommandList::Dispatch(unsigned, unsigned, unsigned) {}
-    void MetalCommandList::CopyStructureCount(GpuBuffer*, unsigned, GpuBuffer*) {}
-    void MetalCommandList::CopyBuffer(GpuBuffer*, GpuBuffer*) {}
+        FlushConstantBuffers();
+        FlushSRVs();
+        FlushTexturesAndSamplers();
+        renderEncoder->drawIndexedPrimitives(ToMTL(pipeline->topology),
+            ToMTL(indexFormat), indexBuffer->buffer, 0, mtlBufArgs->buffer, argsOffset);
+    }
+
+    void MetalCommandList::SetComputeShader(GpuShader* cs)
+    {
+        computeShader = static_cast<MetalShader*>(cs);
+    }
+    void MetalCommandList::SetComputeUAV(unsigned slot, GpuBuffer* buf, unsigned initialCount)
+    {
+        if (slot >= MAX_BUFFER_RANGE)
+        {
+            throw std::runtime_error("Compute UAV slot out of range: " + std::to_string(slot));
+        }
+        computeUAVs[slot] = static_cast<MetalBuffer*>(buf);
+        if (initialCount != NO_RESET) pendingCounterReset[slot] = initialCount;
+    }
+    void MetalCommandList::Dispatch(unsigned groupsX, unsigned groupsY, unsigned groupsZ)
+    {
+        if (!computeShader) return;
+        //apply resets to buffers
+        //blit to let gpu handle order for us without fences and barriers....
+        for (int i = 0; i < MAX_BUFFER_RANGE; i++)
+        {
+            if (computeUAVs[i] && computeUAVs[i]->counter && pendingCounterReset[i] != NO_RESET)
+            {
+                EnsureBlitEncoder();
+                blitEncoder->fillBuffer(computeUAVs[i]->counter, NS::Range(0,4), pendingCounterReset[i]);
+                pendingCounterReset[i] = NO_RESET;
+            }
+        }
+
+        EnsureComputeEncoder();
+        computeEncoder->setComputePipelineState(computeShader->computePso);
+
+        static_assert(MAX_CB_SLOTS==MAX_BUFFER_RANGE);
+        for (int i = 0; i < MAX_CB_SLOTS; i++)
+        {
+            auto ccb = computeCBs[i];
+            if (ccb)
+            {
+                if (ccb->dynamic)
+                    computeEncoder->setBytes(ccb->cpuCopy.data(), ccb->cpuCopy.size(), i);
+                else
+                    computeEncoder->setBuffer(ccb->buffer, 0, i);
+            }
+
+            auto uav = computeUAVs[i];
+            if (uav)
+            {
+                computeEncoder->setBuffer(uav->buffer, 0, UAV_BUFFER_BASE + i);
+                computeEncoder->setBuffer(uav->counter, 0, COUNTER_BUFFER_BASE + i);
+            }
+
+        }
+        computeEncoder->dispatchThreadgroups(MTL::Size(groupsX, groupsY, groupsZ),
+            MTL::Size(computeShader->threadsPerGroup, 1, 1));
+    }
+    void MetalCommandList::CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer)
+    {
+        auto* mtlAppend = static_cast<MetalBuffer*>(appendBuffer);
+        auto* mtlDst = static_cast<MetalBuffer*>(dst);
+        if (!mtlAppend->counter) return;
+        EnsureBlitEncoder();
+        blitEncoder->copyFromBuffer(mtlAppend->counter, 0, mtlDst->buffer, dstOffset, 4);
+    }
+    void MetalCommandList::CopyBuffer(GpuBuffer* dst, GpuBuffer* src)
+    {
+        auto* mtlSrc = static_cast<MetalBuffer*>(src);
+        auto* mtlDst = static_cast<MetalBuffer*>(dst);
+        EnsureBlitEncoder();
+        blitEncoder->copyFromBuffer(mtlSrc->buffer, 0, mtlDst->buffer, 0, mtlSrc->buffer->length());
+    }
 
     void MetalCommandList::UnbindTextures(ShaderStage stage, unsigned start, int count)
     {
@@ -384,7 +537,13 @@ namespace val_cg::rhi::metal {
                 for (int i = start; i < start + count; i++)
                 {
                     vertexTextures[i] = nullptr;
-                    if (renderEncoder) renderEncoder->setVertexTexture(nullptr, i);
+                    vertexBufferSRVs[i] = nullptr;
+                    if (renderEncoder)
+                    {
+                        renderEncoder->setVertexTexture(nullptr, i);
+                        renderEncoder->setVertexBuffer(nullptr, 0, SRV_BUFFER_BASE+i);
+                    }
+
                 }
                 break;
             }
@@ -393,7 +552,12 @@ namespace val_cg::rhi::metal {
                 for (int i = start; i < start + count; i++)
                 {
                     fragmentTextures[i] = nullptr;
-                    if (renderEncoder) renderEncoder->setFragmentTexture(nullptr, i);
+                    fragmentBufferSRVs[i] = nullptr;
+                    if (renderEncoder)
+                    {
+                        renderEncoder->setFragmentTexture(nullptr, i);
+                        renderEncoder->setFragmentBuffer(nullptr, 0, SRV_BUFFER_BASE+i);
+                    }
                 }
                 break;
             }
@@ -404,6 +568,18 @@ namespace val_cg::rhi::metal {
             }
         }
     }
-    void MetalCommandList::UnbindComputeUAVs(unsigned, int) {}
+    void MetalCommandList::UnbindComputeUAVs(unsigned slot, int count)
+    {
+        if (slot >= MAX_BUFFER_RANGE)
+        { //todo: remove range checks for perf? make it static asserts?
+            throw std::runtime_error("Compute UAV slot out of range: " + std::to_string(slot));
+        }
+        if (slot+count > MAX_BUFFER_RANGE) count = MAX_BUFFER_RANGE - slot;
+        for (int i = 0; i < count; i++)
+        {
+            computeUAVs[slot + i] = nullptr;
+            pendingCounterReset[slot + i] = NO_RESET;
+        }
+    }
 
 }

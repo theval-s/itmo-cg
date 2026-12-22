@@ -75,10 +75,12 @@ namespace val_cg::rhi::metal {
     // out of line to keep forward decls in metal_resources.hpp
     MetalBuffer::~MetalBuffer() {
         if (buffer) buffer->release();
+        if (counter) counter->release();
     }
     MetalShader::~MetalShader()
     {
         if (function) function->release();
+        if (computePso) computePso->release();
     }
 
     GpuBuffer* MetalDevice::CreateBuffer(const BufferDesc& desc, const void* data) {
@@ -101,7 +103,11 @@ namespace val_cg::rhi::metal {
             else
                 buf->buffer = device->newBuffer(desc.byteWidth, MTL::ResourceStorageModeShared);
         }
-        return buf;                    // C.2 / C.7
+        if (desc.append)
+        {
+            buf->counter = device->newBuffer(4, MTL::ResourceStorageModeShared);
+        }
+        return buf;
     }
 
     GpuShader* MetalDevice::CreateShader(const char* path, const char* func, ShaderStage stage) {
@@ -151,6 +157,19 @@ namespace val_cg::rhi::metal {
             throw std::runtime_error("Failed to compile shader func " + std::string(func));
         }
         shader->stage = stage;
+        if (stage == ShaderStage::Compute)
+        {
+            NS::Error* err = nullptr;
+            shader->computePso = device->newComputePipelineState(shader->function, &err);
+            if (!shader->computePso)
+            {
+                std::string error = err->localizedDescription()->utf8String();
+                pool->release();
+                throw std::runtime_error("Failed to compile lib, error: " + error);
+            }
+            //if shader limits the thread group size - we get the shader threads limit
+            shader->threadsPerGroup = shader->computePso->maxTotalThreadsPerThreadgroup();
+        }
         shaderCache[{path,func,stage}] = shader;
         pool->release();
         return shader;
@@ -158,8 +177,6 @@ namespace val_cg::rhi::metal {
 
     // ---------------------------------------------------------------- pipelines
 
-    // Plumbing: the PipelineDesc fields Metal bakes into a RenderPipelineState, in a form
-    // that can be compared (see RenderPipelineKey in metal_device.hpp for what's in/out and why).
     MetalDevice::RenderPipelineKey MetalDevice::MakePipelineKey(const PipelineDesc& desc) {
         RenderPipelineKey key;
         key.vs = desc.vs;
@@ -173,8 +190,6 @@ namespace val_cg::rhi::metal {
             key.attributes.emplace_back(a.format, offset);
             running = std::max(running, offset + ByteSize(a.format));
         }
-        // Stride = end of the furthest attribute. D3D11 got it at bind time
-        // (IASetVertexBuffers); Metal bakes it into the pipeline's vertex fetch.
         key.stride = running;
 
         key.numColorTargets = desc.numColorTargets;
@@ -204,7 +219,7 @@ namespace val_cg::rhi::metal {
     MTL::RenderPipelineState* MetalDevice::BuildPipelineState(const RenderPipelineKey& key) {
         auto* vs = static_cast<const MetalShader*>(key.vs);
         auto* ps = static_cast<const MetalShader*>(key.ps);
-        // No vertex function = nothing to run (shader file missing): report "can't build".
+
         if (!vs || !vs->function) return nullptr;
 
         NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();

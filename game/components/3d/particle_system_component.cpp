@@ -63,6 +63,7 @@ namespace val_cg {
             pd.depth.depthTest  = true;
             pd.depth.depthWrite = true;
             pd.depth.func       = rhi::CompareFunc::LessEqual;
+            pd.numColorTargets  = 0;   // depth-only
             shadowPipe = dev->CreatePipeline(pd);
         }
 

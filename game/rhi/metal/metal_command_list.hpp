@@ -10,7 +10,8 @@
 
 namespace NS  { class AutoreleasePool; }
 namespace CA  { class MetalLayer; class MetalDrawable; }
-namespace MTL { class CommandQueue; class CommandBuffer; class RenderCommandEncoder; }
+namespace MTL { class CommandQueue; class CommandBuffer; class RenderCommandEncoder;
+                class ComputeCommandEncoder; class BlitCommandEncoder; }
 
 namespace val_cg::rhi::metal {
 
@@ -23,13 +24,13 @@ namespace val_cg::rhi::metal {
         // present the drawable, commit, drain the frame's autorelease pool.
         void EndFrame();
 
-        // ---- Targets / clears (C.5) ----
+        // ---- Targets / clears ----
         void SetRenderTargets(GpuRenderTarget* const* targets, int count, GpuDepthTarget* depth) override;
         void ClearRenderTarget(GpuRenderTarget* target, const float rgba[4]) override;
         void ClearDepth(GpuDepthTarget* depth, float value) override;
         void SetViewport(float x, float y, float width, float height) override;
 
-        // ---- Pipeline + bindings (C.4 / C.6) ----
+        // ---- Pipeline + bindings ----
         void SetPipeline(GpuPipeline* pipeline) override;
         void SetVertexBuffer(GpuBuffer* vb, unsigned stride) override;
         void SetIndexBuffer(GpuBuffer* ib, IndexFormat format) override;
@@ -38,31 +39,30 @@ namespace val_cg::rhi::metal {
         void SetSampler(ShaderStage stage, unsigned slot, GpuSampler* samp) override;
         void SetBufferSRV(ShaderStage stage, unsigned slot, GpuBuffer* buf) override;
 
-        // ---- Draws (C / D / H) ----
+        // ---- Draws ----
         void Draw(unsigned vertexCount, unsigned startVertex) override;
         void DrawIndexed(unsigned indexCount, unsigned startIndex, int baseVertex) override;
         void DrawIndexedInstancedIndirect(GpuBuffer* args, unsigned argsOffset) override;
 
-        // ---- Compute (H / I) ----
+        // ---- Compute ----
         void SetComputeShader(GpuShader* cs) override;
         void SetComputeUAV(unsigned slot, GpuBuffer* buf, unsigned initialCount) override;
         void Dispatch(unsigned groupsX, unsigned groupsY, unsigned groupsZ) override;
         void CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer) override;
         void CopyBuffer(GpuBuffer* dst, GpuBuffer* src) override;
 
-        // D3D11 hazard workarounds; stay no-ops on Metal (classic Metal tracks hazards).
         void UnbindTextures(ShaderStage stage, unsigned slot, int count) override;
         void UnbindComputeUAVs(unsigned slot, int count) override;
 
     private:
-        // ---- Lifecycle helpers (step 2) ----
+        // ---- Lifecycle helpers ----
         // Lazily starts the frame at the first command that needs the GPU: autorelease pool,
         // command buffer, drawable (→ backbuffer->texture). No-op if the frame already started.
         void BeginFrameIfNeeded();
-        // Opens a render encoder on the bound targets if none is open (load = Clear for
-        // targets with a pending clear, else Load), then replays cached state (viewport now;
-        // pipeline + bindings later).
+        // Opens an encoder on the bound targets if none is open, ends other encoders if any is open
         void EnsureRenderEncoder();
+        void EnsureComputeEncoder();
+        void EnsureBlitEncoder();
         // endEncoding() on the open encoder, if any.
         void EndEncoder();
         // Bound targets with a pending clear but no draw yet still have to be cleared:
@@ -79,6 +79,10 @@ namespace val_cg::rhi::metal {
         MTL::CommandBuffer*        cmdBuf        = nullptr;
         CA::MetalDrawable*         drawable      = nullptr;
         MTL::RenderCommandEncoder* renderEncoder = nullptr;  // non-null = a render pass is open
+        // H: at most ONE of the three encoders is open at a time (a command buffer encodes
+        // sequentially). Opening one kind must end whichever other kind is open.
+        MTL::ComputeCommandEncoder* computeEncoder = nullptr;
+        MTL::BlitCommandEncoder*    blitEncoder    = nullptr;
 
         // ---- Cached state (what D3D11 keeps inside the context for us) ----
         static constexpr int MAX_COLOR_TARGETS = 4;
@@ -111,6 +115,7 @@ namespace val_cg::rhi::metal {
 
         // Called before every draw, we pass dynamic cbs as setVertexBytes or setFragmentBytes at draw time
         void FlushConstantBuffers();
+        void FlushSRVs();
 
         // ---- Textures and samplers ----
         // RHI SetTexture(stage, n) → [[texture(n)]], SetSampler(stage, n) → [[sampler(n)]].
@@ -124,6 +129,20 @@ namespace val_cg::rhi::metal {
 
         // Called before every draw
         void FlushTexturesAndSamplers();
+
+        // ---- Buffer SRVs  ----  SetBufferSRV(stage, n) -> [[buffer(SRV_BUFFER_BASE + n)]]
+        MetalBuffer* vertexBufferSRVs  [MAX_BUFFER_RANGE] = {};
+        MetalBuffer* fragmentBufferSRVs[MAX_BUFFER_RANGE] = {};
+
+        // ---- Compute ----
+        MetalShader* computeShader = nullptr;
+        MetalBuffer* computeCBs [MAX_CB_SLOTS]     = {};   // SetConstantBuffer(Compute, n)
+        MetalBuffer* computeUAVs[MAX_BUFFER_RANGE] = {};   // SetComputeUAV(n)
+        // SetComputeUAV's initialCount, waiting to be applied to that UAV's counter before
+        // the next Dispatch. NO_RESET = keep the current value.
+        static constexpr unsigned NO_RESET = 0xffffffffu;
+        unsigned     pendingCounterReset[MAX_BUFFER_RANGE] = {
+            NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET, NO_RESET};
     };
 
 }
