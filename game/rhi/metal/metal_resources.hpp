@@ -16,6 +16,7 @@
 namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; class SamplerState; class ComputePipelineState; }
 
 namespace val_cg::rhi::metal {
+    class MetalCommandList;
 
     // Metal's vertex stage has ONE buffer table for vertex data and constants
     // Constant buffers keep their RHI slot n (0..7), vertex is in the end just because I said so
@@ -59,7 +60,13 @@ namespace val_cg::rhi::metal {
                 memcpy(cpuCopy.data(), buf, cnt);
             }
         }
-        void Readback(void*, size_t) override {}         // I: commit + waitUntilCompleted + memcpy
+        // I: only set on readback (staging) buffers, by CreateBuffer. The GPU may not have
+        // written this buffer yet when Readback is called: the copy into it is still sitting
+        // in the frame's unsubmitted command buffer. So Readback has to make the command list
+        // submit and wait first, and a buffer otherwise knows nothing about command lists.
+        // Non-owning: the device owns both.
+        MetalCommandList* commandList = nullptr;
+        void Readback(void* dst, size_t bytes) override;   // defined in metal_device.cpp
         ~MetalBuffer() override;
     };
 

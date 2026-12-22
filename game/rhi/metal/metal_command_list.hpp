@@ -24,6 +24,9 @@ namespace val_cg::rhi::metal {
         // present the drawable, commit, drain the frame's autorelease pool.
         void EndFrame();
 
+        // End the open encoder, waitUntilCompleted, continue into the same frame
+        void SubmitAndWait();
+
         // ---- Targets / clears ----
         void SetRenderTargets(GpuRenderTarget* const* targets, int count, GpuDepthTarget* depth) override;
         void ClearRenderTarget(GpuRenderTarget* target, const float rgba[4]) override;
@@ -138,6 +141,7 @@ namespace val_cg::rhi::metal {
         MetalShader* computeShader = nullptr;
         MetalBuffer* computeCBs [MAX_CB_SLOTS]     = {};   // SetConstantBuffer(Compute, n)
         MetalBuffer* computeUAVs[MAX_BUFFER_RANGE] = {};   // SetComputeUAV(n)
+        MetalTexture* computeTextures[MAX_TEXTURE_SLOTS] = {}; // I: SetTexture(Compute, n)
         // SetComputeUAV's initialCount, waiting to be applied to that UAV's counter before
         // the next Dispatch. NO_RESET = keep the current value.
         static constexpr unsigned NO_RESET = 0xffffffffu;

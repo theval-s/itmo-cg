@@ -18,12 +18,12 @@ namespace val_cg::rhi::metal {
 
     void MetalCommandList::BeginFrameIfNeeded() {
         if (cmdBuf) return;
-
-        framePool = NS::AutoreleasePool::alloc()->init();
+        // if pool, drawable and texture exist - we only create cmdBuf (to handle mid frame cmdbuf refresh)
+        if (!framePool) framePool = NS::AutoreleasePool::alloc()->init();
         cmdBuf = queue->commandBuffer();
-        drawable = layer->nextDrawable();
+        if (!drawable) drawable = layer->nextDrawable();
         if (!drawable) return;
-        backbuffer->texture = drawable->texture();
+        if (!backbuffer->texture) backbuffer->texture = drawable->texture();
     }
 
     void MetalCommandList::EnsureRenderEncoder() {
@@ -122,10 +122,26 @@ namespace val_cg::rhi::metal {
         }
     }
 
+    void MetalCommandList::SubmitAndWait() {
+        if (!cmdBuf) return;
+
+        EndEncoder();
+        cmdBuf->commit();
+        cmdBuf->waitUntilCompleted();
+        if (cmdBuf->status() == MTL::CommandBufferStatusError)
+        {
+            std::cerr << cmdBuf->error()->localizedDescription()->utf8String() << std::endl;
+        }
+        cmdBuf = nullptr;
+
+        // TODO(you), phase I
+    }
+
     void MetalCommandList::EndFrame() {
         FlushPendingClears();
         EndEncoder();
 
+        if (!cmdBuf) cmdBuf = queue->commandBuffer();
         if (drawable)
         {
             cmdBuf->presentDrawable(drawable);
@@ -342,7 +358,7 @@ namespace val_cg::rhi::metal {
             }
         case ShaderStage::Compute:
             {
-                std::cerr << "Compute shader stage tex binding not implemented\n";
+                computeTextures[slot] = static_cast<MetalTexture*>(tex);
                 break;
             }
         }
@@ -506,7 +522,14 @@ namespace val_cg::rhi::metal {
                 computeEncoder->setBuffer(uav->buffer, 0, UAV_BUFFER_BASE + i);
                 computeEncoder->setBuffer(uav->counter, 0, COUNTER_BUFFER_BASE + i);
             }
-
+        }
+        for (int i = 0; i < MAX_TEXTURE_SLOTS; i++)
+        {
+            auto tex = computeTextures[i];
+            if (tex)
+            {
+                computeEncoder->setTexture(tex->texture, i);
+            }
         }
         computeEncoder->dispatchThreadgroups(MTL::Size(groupsX, groupsY, groupsZ),
             MTL::Size(computeShader->threadsPerGroup, 1, 1));
@@ -563,7 +586,10 @@ namespace val_cg::rhi::metal {
             }
         case ShaderStage::Compute:
             {
-                std::cerr << "Compute shader stage texture unbinding not implemented\n";
+                for (int i = start; i < start + count; i++)
+                {
+                    computeTextures[i] = nullptr;
+                }
                 break;
             }
         }

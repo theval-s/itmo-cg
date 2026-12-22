@@ -77,6 +77,14 @@ namespace val_cg::rhi::metal {
         if (buffer) buffer->release();
         if (counter) counter->release();
     }
+
+    // Blocks until staging buffer has been written
+    void MetalBuffer::Readback(void* dst, size_t bytes) {
+        if (!commandList || !buffer || bytes > buffer->length()) return;
+        commandList->SubmitAndWait();
+        memcpy(dst, buffer->contents(), bytes);
+    }
+
     MetalShader::~MetalShader()
     {
         if (function) function->release();
@@ -103,6 +111,7 @@ namespace val_cg::rhi::metal {
             else
                 buf->buffer = device->newBuffer(desc.byteWidth, MTL::ResourceStorageModeShared);
         }
+        if (desc.readback) buf->commandList = commandList.get();   // I: see MetalBuffer::Readback
         if (desc.append)
         {
             buf->counter = device->newBuffer(4, MTL::ResourceStorageModeShared);
