@@ -172,8 +172,12 @@ namespace val_cg {
         // Edge-detect a left click and record the client-space pixel for the pick pass.
         const bool leftDown = inputDevice->IsKeyDown(Keys::LeftButton);
         if (leftDown && !prevLeftDown) {
-            if (platform.Display().CursorClientPos(pickX, pickY))
+            if (platform.Display().CursorClientPos(pickX, pickY)) {
+                const float scale = platform.Display().PixelScale();
+                pickX = static_cast<int>(pickX * scale);
+                pickY = static_cast<int>(pickY * scale);
                 pickPending = true;
+            }
         }
         prevLeftDown = leftDown;
     }

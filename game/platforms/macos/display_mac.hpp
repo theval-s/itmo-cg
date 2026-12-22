@@ -32,6 +32,7 @@ namespace val_cg {
         void  SetInputDevice(InputDevice* input) override { mInputDevice = input; }
         int   Width()  const override { return ClientWidth; }
         int   Height() const override { return ClientHeight; }
+        float PixelScale() const override { return mScale; }
 
         // Called by the runtime-made delegate object (display_mac.cpp).
         void OnQuitRequested() { mQuitRequested = true; }
@@ -49,8 +50,9 @@ namespace val_cg {
         // Window coords (bottom-left origin) → client pixels (top-left origin).
         void WindowToClient(double wx, double wy, int& x, int& y) const;
 
-        int ClientWidth;
+        int ClientWidth;    // points
         int ClientHeight;
+        float mScale = 1.f; // backingScaleFactor at creation
 
         appkit::Window* mWindow   = nullptr;  // owned (+1), released in the destructor
         CA::MetalLayer* mLayer    = nullptr;  // owned (+1)

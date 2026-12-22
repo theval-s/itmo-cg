@@ -22,13 +22,8 @@ namespace val_cg::rhi::metal {
     // Constant buffers keep their RHI slot n (0..7), vertex is in the end just because I said so
     inline constexpr unsigned VERTEX_BUFFER_INDEX = 30;
 
-    // The other buffer kinds share the SAME per-stage [[buffer(n)]] table as the constant
-    // buffers, so each gets its own range. D3D11 had separate b/t/u
-    // registers; Metal has one buffer table per stage.
-    //   SetConstantBuffer(stage, n)  -> buffer(n)        n < 8
-    //   SetBufferSRV(stage, n)       -> buffer(8 + n)    HLSL StructuredBuffer   tN
-    //   SetComputeUAV(n)             -> buffer(16 + n)   HLSL RW/AppendStructuredBuffer uN
-    //   append counter of UAV n      -> buffer(24 + n)   the hidden counter, made explicit
+    // One buffer table per stage, split into ranges:
+    // CB n -> n, buffer SRV n -> 8+n, UAV n -> 16+n, append counter of UAV n -> 24+n.
     inline constexpr unsigned SRV_BUFFER_BASE     = 8;
     inline constexpr unsigned UAV_BUFFER_BASE     = 16;
     inline constexpr unsigned COUNTER_BUFFER_BASE = 24;
@@ -60,13 +55,8 @@ namespace val_cg::rhi::metal {
                 memcpy(cpuCopy.data(), buf, cnt);
             }
         }
-        // I: only set on readback (staging) buffers, by CreateBuffer. The GPU may not have
-        // written this buffer yet when Readback is called: the copy into it is still sitting
-        // in the frame's unsubmitted command buffer. So Readback has to make the command list
-        // submit and wait first, and a buffer otherwise knows nothing about command lists.
-        // Non-owning: the device owns both.
-        MetalCommandList* commandList = nullptr;
-        void Readback(void* dst, size_t bytes) override;   // defined in metal_device.cpp
+        MetalCommandList* commandList = nullptr;   // readback buffers only: to submit + wait
+        void Readback(void* dst, size_t bytes) override;
         ~MetalBuffer() override;
     };
 

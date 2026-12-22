@@ -214,8 +214,7 @@ namespace val_cg {
             cmd->Draw(4);
         }
 
-        // Unbind G-buffer + depth (t0-t2) so the depth texture can be re-bound as DSV, and
-        // the cascades (t3-t5) so next frame's shadow pass doesn't see them bound.
+        // G-buffer + depth (t0-t2) and cascades (t3-t5).
         cmd->UnbindTextures(rhi::ShaderStage::Pixel, 0, 6);
     }
 

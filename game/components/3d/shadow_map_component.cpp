@@ -209,8 +209,6 @@ namespace val_cg {
     }
 
     void ShadowMapComponent::BindDisabled(rhi::GraphicsDevice* dev, rhi::CommandList* cmd) {
-        // One set per device. There is only ever one device per process; the pointer check
-        // just keeps us from binding resources of a device that no longer exists.
         static rhi::GraphicsDevice* owner = nullptr;
         static rhi::GpuBuffer*  cb   = nullptr;
         static rhi::GpuTexture* tex  = nullptr;
@@ -221,13 +219,12 @@ namespace val_cg {
             ShadowCBData off = {};          // shadowsEnabled = 0, everything else zero
             cb = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(ShadowCBData)}, &off);
 
-            // A real depth texture, not a colour one: MSL declares the slots as depth2d<float>.
+            // depth, not colour: the MSL slots are depth2d
             rhi::TextureDesc dt;
             dt.width = dt.height = 1;
             dt.usage = rhi::TextureUsage::DepthStencil | rhi::TextureUsage::ShaderResource;
             dev->CreateDepthTarget(dt, &tex);
 
-            // Same desc as the real shadow sampler, so the device cache hands back the same object.
             samp = dev->CreateSampler({rhi::Filter::Comparison, rhi::AddressMode::Border,
                                        rhi::CompareFunc::LessEqual, /*borderColor*/1.f});
         }

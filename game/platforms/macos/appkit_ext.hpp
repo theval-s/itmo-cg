@@ -98,7 +98,13 @@ namespace val_cg::appkit {
         void    orderOut(const NS::Object* pSender);
         View*   contentView() const;
         CGPoint mouseLocationOutsideOfEventStream() const;  // window coords, origin bottom-left
+        CGFloat backingScaleFactor() const;
     };
+
+    // CALayer.contentsScale, not wrapped by metal-cpp.
+    inline void SetLayerContentsScale(const void* layer, CGFloat scale) {
+        Send<void>(layer, VALCG_SEL("setContentsScale:"), scale);
+    }
 
     class Application : public NS::Referencing<Application, NS::Application> {
     public:
@@ -210,6 +216,10 @@ _NS_INLINE val_cg::appkit::View* val_cg::appkit::Window::contentView() const {
 
 _NS_INLINE CGPoint val_cg::appkit::Window::mouseLocationOutsideOfEventStream() const {
     return Object::sendMessage<CGPoint>(this, VALCG_SEL("mouseLocationOutsideOfEventStream"));
+}
+
+_NS_INLINE CGFloat val_cg::appkit::Window::backingScaleFactor() const {
+    return Object::sendMessage<CGFloat>(this, VALCG_SEL("backingScaleFactor"));
 }
 
 // ---- Application ----

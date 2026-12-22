@@ -174,9 +174,13 @@ DisplayMac::DisplayMac(const std::string& name, int clientWidth, int clientHeigh
     mWindow->setAcceptsMouseMovedEvents(true);  // otherwise no MouseMoved without a button held
     mWindow->setTitle(NS::String::string(name.c_str(), NS::UTF8StringEncoding));
 
-    // The swapchain...
+    // for retina screens...
+    mScale = static_cast<float>(mWindow->backingScaleFactor());
+
+    // The swapchain: drawable in pixels, contentsScale so CA maps them 1:1 onto the points.
     mLayer = CA::MetalLayer::layer()->retain();
-    mLayer->setDrawableSize(CGSizeMake(clientWidth, clientHeight));
+    appkit::SetLayerContentsScale(mLayer, mScale);
+    mLayer->setDrawableSize(CGSizeMake(clientWidth * mScale, clientHeight * mScale));
 
     // "Layer-hosting" view: setLayer BEFORE setWantsLayer, so AppKit uses our layer as-is
     // instead of creating its own.

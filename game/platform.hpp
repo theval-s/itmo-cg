@@ -20,12 +20,16 @@ namespace val_cg {
         Platform(const std::string& windowName, int width, int height)
             : width(width), height(height), display(CreateDisplay(windowName, width, height))
         {
-            device = rhi::CreateGraphicsDevice(display->NativeHandle(), width, height);
+            const float scale = display->PixelScale();
+            this->width  = static_cast<int>(width  * scale + 0.5f);
+            this->height = static_cast<int>(height * scale + 0.5f);
+            device = rhi::CreateGraphicsDevice(display->NativeHandle(), this->width, this->height);
         }
 
         rhi::GraphicsDevice* Device()       const { return device.get(); }
         rhi::CommandList*    CommandList()   const { return device->GetCommandList(); }
         val_cg::Display&     Display()       const { return *display; }
+        // Render size in pixels (window size × PixelScale).
         int Width()  const { return width; }
         int Height() const { return height; }
 

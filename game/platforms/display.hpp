@@ -27,15 +27,19 @@ namespace val_cg {
 
         virtual void SetTitle(const char* title) = 0;
 
-        // Cursor position in client (window content) pixels, origin top-left.
+        // Cursor in client window units (see Width/Height), origin top-left.
         // Returns false if unavailable (cursor outside / no focus).
         virtual bool CursorClientPos(int& x, int& y) const = 0;
 
         // Where translated input events are delivered. May be null (events dropped).
         virtual void SetInputDevice(InputDevice* input) = 0;
 
+        // Client size in window units: pixels on Windows, points on macOS.
         virtual int Width()  const = 0;
         virtual int Height() const = 0;
+
+        // Render pixels per window unit (2 on Retina).
+        virtual float PixelScale() const { return 1.f; }
     };
 
     // Platform factory — the windowing counterpart of rhi::CreateGraphicsDevice.
