@@ -532,7 +532,7 @@ namespace val_cg::rhi::metal {
     }
     void MetalCommandList::SetComputeUAV(unsigned slot, GpuBuffer* buf, unsigned initialCount)
     {
-        if (slot >= MAX_BUFFER_RANGE)
+        if (slot >= MAX_UAV_SLOTS)
         {
             throw std::runtime_error("Compute UAV slot out of range: " + std::to_string(slot));
         }
@@ -645,11 +645,11 @@ namespace val_cg::rhi::metal {
     }
     void MetalCommandList::UnbindComputeUAVs(unsigned slot, int count)
     {
-        if (slot >= MAX_BUFFER_RANGE)
+        if (slot >= MAX_UAV_SLOTS)
         { //todo: remove range checks for perf? make it static asserts?
             throw std::runtime_error("Compute UAV slot out of range: " + std::to_string(slot));
         }
-        if (slot+count > MAX_BUFFER_RANGE) count = MAX_BUFFER_RANGE - slot;
+        if (slot+count > MAX_UAV_SLOTS) count = MAX_UAV_SLOTS - slot;
         for (int i = 0; i < count; i++)
         {
             computeUAVs[slot + i] = nullptr;

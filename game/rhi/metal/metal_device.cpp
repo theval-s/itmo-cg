@@ -32,7 +32,12 @@ namespace val_cg::rhi::metal {
         << "\n and name: " << device->name()->utf8String() << std::endl;
         std::cout << "raytracing support: " << device->supportsRaytracing() << std::endl;
 
-        queue = device->newCommandQueue();
+        metal4 = std::getenv("VAL_METAL4") != nullptr;
+        if (metal4 && !device->supportsFamily(MTL::GPUFamilyMetal4))
+        {
+            pool->release();
+            throw std::runtime_error("VAL_METAL4 set but the GPU doesn't support Metal 4");
+        }
 
         layer->setDevice(device);
         layer->setPixelFormat(MTL::PixelFormatBGRA8Unorm);
@@ -40,7 +45,28 @@ namespace val_cg::rhi::metal {
         layer->setDisplaySyncEnabled(true);
         layer->setFramebufferOnly(true);
 
-        commandList = std::make_unique<MetalCommandList>(queue, layer, &backbuffer);
+        if (metal4)
+        {
+            queue4 = device->newMTL4CommandQueue();
+
+            auto* rsd = MTL::ResidencySetDescriptor::alloc()->init();
+            NS::Error* err = nullptr;
+            residency = device->newResidencySet(rsd, &err);
+            if (!residency)
+            {
+                std::string error = err->localizedDescription()->utf8String();
+                pool->release();
+                throw std::runtime_error("Failed to create residency set, error: " + error);
+            }
+            queue4->addResidencySet(residency);
+            queue4->addResidencySet(layer->residencySet());
+            commandList = std::make_unique<Metal4CommandList>(device, queue4, residency, layer, &backbuffer);
+        }
+        else
+        {
+            queue = device->newCommandQueue();
+            commandList = std::make_unique<MetalCommandList>(queue, layer, &backbuffer);
+        }
 
         MTL::TextureDescriptor* td = MTL::TextureDescriptor::texture2DDescriptor(
             MTL::PixelFormatDepth32Float, width, height, false);
@@ -53,6 +79,7 @@ namespace val_cg::rhi::metal {
             pool->release();
             throw std::runtime_error("failed to create depth texture");
         }
+        MakeResident(depthTex);
         depthTexture.texture = depthTex;
         depthTarget.texture = depthTex;
 
@@ -60,7 +87,14 @@ namespace val_cg::rhi::metal {
     }
 
     MetalDevice::~MetalDevice() {
-        if (queue) queue->release();
+        commandList.reset();   // waits for in-flight frames before anything below is released
+        if (metal4)
+        {
+            queue4->release();
+            residency->release();
+        }
+        else if (queue) queue->release();
+
         if (depthTexture.texture) depthTexture.texture->release();
         for (auto& lib : libraryCache)
         {
@@ -71,6 +105,12 @@ namespace val_cg::rhi::metal {
         for (auto& [desc, state] : samplerCache)      state->release();
         for (MTL::Texture* tex : ownedTextures)       tex->release();
         if (device) device->release();
+    }
+
+    void MetalDevice::MakeResident(const MTL::Allocation* allocation) {
+        if (!residency || !allocation) return;
+        residency->addAllocation(allocation);
+        residency->commit();   // resources are created at load time, so committing per add is fine
     }
 
     // out of line to keep forward decls in metal_resources.hpp
@@ -117,6 +157,8 @@ namespace val_cg::rhi::metal {
         {
             buf->counter = device->newBuffer(4, MTL::ResourceStorageModeShared);
         }
+        MakeResident(buf->buffer);
+        MakeResident(buf->counter);
         return buf;
     }
 
@@ -346,6 +388,7 @@ namespace val_cg::rhi::metal {
         sd->setRAddressMode(ToMTL(desc.address));
         if (desc.address == AddressMode::Border) sd->setBorderColor(ToMTLBorder(desc.borderColor));
         if (desc.filter == Filter::Comparison) sd->setCompareFunction(ToMTL(desc.compare));
+        sd->setSupportArgumentBuffers(true);   // Metal 4 binds samplers by gpuResourceID
 
         auto* state = device->newSamplerState(sd);
         sd->release();
@@ -386,6 +429,7 @@ namespace val_cg::rhi::metal {
 
         mtex->texture = tex;
         if (tex) ownedTextures.push_back(tex); //for releasing
+        MakeResident(tex);
 
         pool->release();
         return mtex;
@@ -404,6 +448,7 @@ namespace val_cg::rhi::metal {
         if (tex)
         {
             ownedTextures.push_back(tex);
+            MakeResident(tex);
             rt->texture = tex;
             if (outTexture) {
                 auto* t = Own<MetalTexture>(textures);
@@ -441,6 +486,7 @@ namespace val_cg::rhi::metal {
         }
         dt->texture = tex;
         ownedTextures.push_back(tex);
+        MakeResident(tex);
 
         if (outTexture) {
             auto* t = Own<MetalTexture>(textures);

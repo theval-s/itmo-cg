@@ -14,10 +14,12 @@
 #include "../graphics_device.hpp"
 #include "metal_resources.hpp"
 #include "metal_command_list.hpp"
+#include "metal4_command_list.hpp"
 
 // forward decls
 namespace CA  { class MetalLayer; }
-namespace MTL { class Device; class CommandQueue; class Library; class RenderPipelineState; class DepthStencilState; class SamplerState; class Texture; }
+namespace MTL { class Device; class CommandQueue; class Library; class RenderPipelineState; class DepthStencilState; class SamplerState; class Texture; class ResidencySet; class Allocation; }
+namespace MTL4 { class CommandQueue; }
 
 namespace val_cg::rhi::metal {
 
@@ -55,13 +57,20 @@ namespace val_cg::rhi::metal {
         // C.1 — created once in the constructor, live as long as the device. Both come from
         // `new*`/`Create*` calls, so we own a +1 reference and release() them in the dtor.
         MTL::Device*       device = nullptr;  // the GPU (≈ ID3D11Device)
-        MTL::CommandQueue* queue  = nullptr;
+        MTL::CommandQueue* queue  = nullptr;  // classic only
+
+        // ---- Metal 4 (VAL_METAL4=1) ----
+        bool                metal4    = false;
+        MTL4::CommandQueue* queue4    = nullptr;
+        MTL::ResidencySet*  residency = nullptr;  // every buffer/texture we create, attached to queue4
+        // Add to the residency set and commit it; no-op in classic mode.
+        void MakeResident(const MTL::Allocation* allocation);
 
         MetalRenderTarget backbuffer;
         MetalDepthTarget  depthTarget;    // Depth32Float scene depth...
         MetalTexture      depthTexture;   // ...and the same texture, sampleable
 
-        std::unique_ptr<MetalCommandList> commandList;
+        std::unique_ptr<MetalCommandListBase> commandList;
 
         // Lifetime ownership of every created resource (same scheme as the D3D11 device).
         std::vector<std::unique_ptr<GpuBuffer>>       buffers;

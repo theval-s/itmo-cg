@@ -57,6 +57,7 @@ elseif(APPLE)
             game/platforms/macos/metal_cpp.cpp
             game/rhi/metal/metal_device.cpp
             game/rhi/metal/metal_command_list.cpp
+            game/rhi/metal/metal4_command_list.cpp
     )
     target_include_directories(itmo_cg PRIVATE external/metal-cpp-main external/metal-cpp-extensions)
     target_link_libraries(itmo_cg "-framework Foundation" "-framework AppKit"

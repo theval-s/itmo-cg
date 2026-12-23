@@ -5,7 +5,7 @@
 // draw/dispatch opens the right encoder and replays it.
 //
 #pragma once
-#include "../command_list.hpp"
+#include "metal_command_list_base.hpp"
 #include "metal_resources.hpp"
 #include <dispatch/dispatch.h>
 
@@ -16,7 +16,7 @@ namespace MTL { class CommandQueue; class CommandBuffer; class RenderCommandEnco
 
 namespace val_cg::rhi::metal {
 
-    class MetalCommandList : public CommandList {
+    class MetalCommandList : public MetalCommandListBase {
     public:
         // All three are owned by the device and outlive the command list.
         MetalCommandList(MTL::CommandQueue* queue, CA::MetalLayer* layer, MetalRenderTarget* backbuffer);
@@ -38,10 +38,10 @@ namespace val_cg::rhi::metal {
 
         // Called by MetalDevice::Present: flush pending clears, end the open encoder,
         // present the drawable, commit, drain the frame's autorelease pool.
-        void EndFrame();
+        void EndFrame() override;
 
         // End the open encoder, waitUntilCompleted, continue into the same frame
-        void SubmitAndWait();
+        void SubmitAndWait() override;
 
         // ---- Targets / clears ----
         void SetRenderTargets(GpuRenderTarget* const* targets, int count, GpuDepthTarget* depth) override;

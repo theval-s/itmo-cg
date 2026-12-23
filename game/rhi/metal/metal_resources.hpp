@@ -16,7 +16,7 @@
 namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; class SamplerState; class ComputePipelineState; }
 
 namespace val_cg::rhi::metal {
-    class MetalCommandList;
+    class MetalCommandListBase;
 
     // Metal's vertex stage has ONE buffer table for vertex data and constants
     // Constant buffers keep their RHI slot n (0..7), vertex is in the end just because I said so
@@ -28,6 +28,8 @@ namespace val_cg::rhi::metal {
     inline constexpr unsigned UAV_BUFFER_BASE     = 16;
     inline constexpr unsigned COUNTER_BUFFER_BASE = 24;
     inline constexpr unsigned MAX_BUFFER_RANGE    = 8;   // slots per range above
+    inline constexpr unsigned MAX_UAV_SLOTS       = 7;   // counter of UAV 7 would be index 31; Metal stops at 30
+    static_assert(COUNTER_BUFFER_BASE + MAX_UAV_SLOTS <= 31);
 
     class MetalShader : public GpuShader {
     public:
@@ -55,7 +57,7 @@ namespace val_cg::rhi::metal {
                 memcpy(cpuCopy.data(), buf, cnt);
             }
         }
-        MetalCommandList* commandList = nullptr;   // readback buffers only: to submit + wait
+        MetalCommandListBase* commandList = nullptr;   // readback buffers only: to submit + wait
         void Readback(void* dst, size_t bytes) override;
         ~MetalBuffer() override;
     };
