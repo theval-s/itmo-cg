@@ -19,9 +19,23 @@ namespace val_cg::rhi::metal {
             case TextureFormat::R32_FLOAT:    return MTL::PixelFormatR32Float;
             case TextureFormat::D32_FLOAT:    return MTL::PixelFormatDepth32Float;
             case TextureFormat::R32_TYPELESS: return MTL::PixelFormatDepth32Float;
+            case TextureFormat::R32_UINT:     return MTL::PixelFormatR32Uint;
+            case TextureFormat::BC7_SRGB:     return MTL::PixelFormatBC7_RGBAUnorm_sRGB;
             case TextureFormat::None:         return MTL::PixelFormatInvalid;
         }
         return MTL::PixelFormatInvalid;
+    }
+
+    // Bytes in one row of texels (of blocks for BC formats) and the number of such rows.
+    inline size_t RowBytes(TextureFormat f, int width) {
+        switch (f) {
+            case TextureFormat::BC7_SRGB:     return size_t((width + 3) / 4) * 16;
+            case TextureFormat::RGBA16_FLOAT: return size_t(width) * 8;
+            default:                          return size_t(width) * 4;
+        }
+    }
+    inline size_t RowCount(TextureFormat f, int height) {
+        return f == TextureFormat::BC7_SRGB ? size_t((height + 3) / 4) : size_t(height);
     }
 
     // ---- Vertex attribute formats ------------------------------------------------------

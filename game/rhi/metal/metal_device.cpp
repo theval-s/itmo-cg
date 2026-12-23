@@ -210,8 +210,11 @@ namespace val_cg::rhi::metal {
         NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
         auto shader = Own<MetalShader>(shaders);
         std::filesystem::path p(path);
-        p = p.parent_path()/"metal"/ p.stem();
-        p.replace_extension("metal");
+        if (p.extension() != ".metal")   // lab shaders are named by their .hlsl
+        {
+            p = p.parent_path()/"metal"/ p.stem();
+            p.replace_extension("metal");
+        }
         std::cout << "Creating shader from path: "  << p.string() << std::endl;
 
         if (!libraryCache.contains(p.string()))
@@ -382,7 +385,9 @@ namespace val_cg::rhi::metal {
         auto* sd = MTL::SamplerDescriptor::alloc()->init();
         sd->setMinFilter(ToMTLMinMag(desc.filter));
         sd->setMagFilter(ToMTLMinMag(desc.filter));
-        sd->setMipFilter(MTL::SamplerMipFilterNotMipmapped);
+        // no effect on textures without mips
+        sd->setMipFilter(desc.filter == Filter::Linear ? MTL::SamplerMipFilterLinear : MTL::SamplerMipFilterNotMipmapped);
+        sd->setMaxAnisotropy(desc.maxAnisotropy);
         sd->setSAddressMode(ToMTL(desc.address));
         sd->setTAddressMode(ToMTL(desc.address));
         sd->setRAddressMode(ToMTL(desc.address));
@@ -401,8 +406,36 @@ namespace val_cg::rhi::metal {
         return samp;
     }
 
-    GpuTexture* MetalDevice::CreateTexture(const TextureDesc&) {
-        return Own<MetalTexture>(textures);                  // E
+    GpuTexture* MetalDevice::CreateTexture(const TextureDesc& desc) {
+        auto* mtex = Own<MetalTexture>(textures);
+        auto* td = MTL::TextureDescriptor::alloc()->init();
+        td->setTextureType(desc.depth > 1 ? MTL::TextureType3D : MTL::TextureType2D);
+        td->setPixelFormat(ToMTL(desc.format));
+        td->setWidth(desc.width);
+        td->setHeight(desc.height);
+        td->setDepth(desc.depth);
+        td->setMipmapLevelCount(desc.mipLevels);
+        MTL::TextureUsage usage = MTL::TextureUsageShaderRead;
+        if (desc.usage & TextureUsage::Storage) usage |= MTL::TextureUsageShaderWrite;
+        td->setUsage(usage);
+        td->setStorageMode(desc.initialData ? MTL::StorageModeShared : MTL::StorageModePrivate);
+
+        auto* tex = device->newTexture(td);
+        td->release();
+        if (!tex) throw std::runtime_error("failed to create texture");
+
+        auto* src = static_cast<const std::byte*>(desc.initialData);
+        for (int mip = 0; src && mip < desc.mipLevels; mip++)
+        {
+            const int w = std::max(1, desc.width >> mip), h = std::max(1, desc.height >> mip);
+            const size_t row = RowBytes(desc.format, w);
+            tex->replaceRegion(MTL::Region::Make2D(0, 0, w, h), mip, src, row);
+            src += row * RowCount(desc.format, h);
+        }
+        ownedTextures.push_back(tex);
+        MakeResident(tex);
+        mtex->texture = tex;
+        return mtex;
     }
 
     // ---------------------------------------------------------------- textures

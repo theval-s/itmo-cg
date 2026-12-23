@@ -71,6 +71,8 @@ namespace val_cg::rhi {
         R32_FLOAT,        // depth as SRV
         D32_FLOAT,        // depth-stencil view
         R32_TYPELESS,     // depth texture (viewable as both D32 and R32)
+        R32_UINT,
+        BC7_SRGB,         // block-compressed colour, 16 bytes per 4x4 block
         None,             // "no attachment": PipelineDesc::depthFormat for passes without depth
     };
 
@@ -80,6 +82,7 @@ namespace val_cg::rhi {
         ShaderResource = 1 << 0,
         RenderTarget   = 1 << 1,
         DepthStencil   = 1 << 2,
+        Storage        = 1 << 3,   // compute shaders can write to it
     };
 
     inline TextureUsage operator|(TextureUsage a, TextureUsage b) {

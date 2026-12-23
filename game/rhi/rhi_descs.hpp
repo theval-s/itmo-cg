@@ -60,6 +60,7 @@ namespace val_cg::rhi {
         AddressMode address    = AddressMode::Wrap;
         CompareFunc compare    = CompareFunc::LessEqual;  // used when filter == Comparison
         float       borderColor = 1.f;                    // used when address == Border (shadow PCF)
+        int         maxAnisotropy = 1;
 
         bool operator==(const SamplerDesc&) const = default;
     };
@@ -82,6 +83,9 @@ namespace val_cg::rhi {
         TextureFormat format = TextureFormat::RGBA8_UNORM;
         TextureUsage  usage  = TextureUsage::ShaderResource;
         int           arraySize = 1;
+        int           depth     = 1;   // > 1 makes a 3D texture
+        int           mipLevels = 1;
+        const void*   initialData = nullptr;   // all mips, tightly packed, largest first
     };
 
     // A complete pipeline: shaders + vertex layout + fixed-function state.
