@@ -150,7 +150,9 @@ namespace val_cg::rhi::metal {
                 buf->buffer = device->newBuffer(data, desc.byteWidth, MTL::ResourceStorageModeShared);
             }
             else
-                buf->buffer = device->newBuffer(desc.byteWidth, MTL::ResourceStorageModeShared);
+                buf->buffer = device->newBuffer(desc.byteWidth, desc.gpuOnly ? MTL::ResourceStorageModePrivate
+                                                                             : MTL::ResourceStorageModeShared);
+            if (!buf->buffer) throw std::runtime_error("failed to create buffer");
         }
         if (desc.readback) buf->commandList = commandList.get();
         if (desc.append)

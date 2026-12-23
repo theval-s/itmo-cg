@@ -8,6 +8,7 @@
 #pragma once
 #include "rhi_enums.hpp"
 #include "rhi_resources.hpp"
+#include <stdexcept>
 
 namespace val_cg::rhi {
 
@@ -50,6 +51,11 @@ namespace val_cg::rhi {
         virtual void SetComputeUAV(unsigned slot, GpuBuffer* buf,
                                    unsigned initialCount = 0xffffffffu) = 0;
         virtual void Dispatch(unsigned groupsX, unsigned groupsY = 1, unsigned groupsZ = 1) = 0;
+        // Exact thread count; groups at the edge may be smaller.
+        virtual void DispatchThreads(unsigned x, unsigned y, unsigned z,
+                                     unsigned groupX, unsigned groupY, unsigned groupZ) { NotSupported(); }
+        // The GPU buffer holds 6 uints: threads xyz, threads per group xyz.
+        virtual void DispatchThreadsIndirect(GpuBuffer* args, unsigned argsOffset = 0) { NotSupported(); }
         // Copy the hidden append-counter of `appendBuffer` into `dst` at `dstOffset`
         // (used to feed an indirect-draw InstanceCount from a GPU-computed count).
         virtual void CopyStructureCount(GpuBuffer* dst, unsigned dstOffset,
@@ -63,6 +69,9 @@ namespace val_cg::rhi {
         virtual void UnbindTextures(ShaderStage stage, unsigned slot, int count) = 0;
         // Unbind a contiguous range of compute UAVs (so the buffers can be read as SRVs).
         virtual void UnbindComputeUAVs(unsigned slot, int count) = 0;
+
+    private:
+        [[noreturn]] static void NotSupported() { throw std::runtime_error("not supported by this backend"); }
     };
 
 }

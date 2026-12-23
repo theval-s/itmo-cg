@@ -115,6 +115,9 @@ namespace val_cg::rhi::metal {
         SubmitAndWait();
         BeginFrameIfNeeded();
 
+        auto* bytes = static_cast<unsigned char*>(pixels->contents());
+        for (NS::UInteger i = 3; i < w * h * 4; i += 4) bytes[i] = 255;   // the labs write alpha 0
+
         // Uncompressed 32-bit TGA stores BGRA, same as the drawable.
         unsigned char header[18] = {};
         header[2]  = 2;
@@ -124,7 +127,7 @@ namespace val_cg::rhi::metal {
         header[17] = 0x28;   // 8 alpha bits, rows from the top
         std::ofstream file(screenshotPath, std::ios::binary);
         file.write(reinterpret_cast<const char*>(header), sizeof(header));
-        file.write(static_cast<const char*>(pixels->contents()), static_cast<std::streamsize>(w * h * 4));
+        file.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(w * h * 4));
         std::cout << "[screenshot] frame " << frameIndex << " -> " << screenshotPath << (file ? "\n" : " FAILED\n");
         residency->removeAllocation(pixels);
         residency->commit();
@@ -395,118 +398,40 @@ namespace val_cg::rhi::metal {
         }
     }
 
-    void Metal4CommandList::SetTexture(ShaderStage stage, unsigned slot, GpuTexture* tex) {
-        if (slot >= MAX_TEXTURE_SLOTS) throw std::runtime_error("Texture slot out of range: " + std::to_string(slot));
-        auto TextureID = [](GpuTexture* tex) {
-            auto* t = static_cast<MetalTexture*>(tex);
-            return (t && t->texture) ? t->texture->gpuResourceID() : MTL::ResourceID{};
-        };
+    MTL4::ArgumentTable* Metal4CommandList::TableFor(ShaderStage stage) const {
         switch (stage)
         {
-        case ShaderStage::Vertex:
-            {
-                vertexTable->setTexture(TextureID(tex), slot);
-                break;
-            }
-        case ShaderStage::Pixel:
-            {
-                fragmentTable->setTexture(TextureID(tex), slot);
-                break;
-            }
-        case ShaderStage::Compute:
-            {
-                computeTable->setTexture(TextureID(tex), slot);
-                break;
-            }
+        case ShaderStage::Vertex: return vertexTable;
+        case ShaderStage::Pixel:  return fragmentTable;
+        default:                  return computeTable;
         }
+    }
+
+    void Metal4CommandList::SetTexture(ShaderStage stage, unsigned slot, GpuTexture* tex) {
+        if (slot >= MAX_TEXTURE_SLOTS) throw std::runtime_error("Texture slot out of range: " + std::to_string(slot));
+        auto* t = static_cast<MetalTexture*>(tex);
+        TableFor(stage)->setTexture((t && t->texture) ? t->texture->gpuResourceID() : MTL::ResourceID{}, slot);
     }
 
     void Metal4CommandList::SetSampler(ShaderStage stage, unsigned slot, GpuSampler* samp) {
         if (slot >= MAX_SAMPLER_SLOTS) throw std::runtime_error("Sampler slot out of range: " + std::to_string(slot));
-        auto SamplerID = [](GpuSampler* samp) {
-            auto* s = static_cast<MetalSampler*>(samp);
-            return (s && s->sampler) ? s->sampler->gpuResourceID() : MTL::ResourceID{};
-        };
-        switch (stage)
-        {
-        case ShaderStage::Vertex:
-            {
-                vertexTable->setSamplerState(SamplerID(samp), slot);
-                break;
-            }
-        case ShaderStage::Pixel:
-            {
-                fragmentTable->setSamplerState(SamplerID(samp), slot);
-                break;
-            }
-        case ShaderStage::Compute:
-            {
-                std::cerr << "Compute shader stage sampler binding not implemented\n";
-                break;
-            }
-        }
+        auto* s = static_cast<MetalSampler*>(samp);
+        TableFor(stage)->setSamplerState((s && s->sampler) ? s->sampler->gpuResourceID() : MTL::ResourceID{}, slot);
     }
 
     void Metal4CommandList::SetBufferSRV(ShaderStage stage, unsigned slot, GpuBuffer* buf) {
         if (slot >= MAX_BUFFER_RANGE) throw std::runtime_error("Buffer SRV slot out of range: " + std::to_string(slot));
-
-        auto BufferAddress = [](GpuBuffer* buf)
-        {
-            auto* mtlBuf = static_cast<MetalBuffer*>(buf);
-            return (mtlBuf && mtlBuf->buffer) ? mtlBuf->buffer->gpuAddress() : MTL::GPUAddress{};
-        };
-        switch (stage)
-        {
-        case ShaderStage::Vertex:
-            {
-                vertexTable->setAddress(BufferAddress(buf), SRV_BUFFER_BASE + slot);
-                break;
-            }
-        case ShaderStage::Pixel:
-            {
-                fragmentTable->setAddress(BufferAddress(buf), SRV_BUFFER_BASE + slot);
-                break;
-            }
-        case ShaderStage::Compute:
-            {
-                std::cerr << "Compute shader srv binding not implemented\n";
-                break;
-            }
-        }
+        auto* b = static_cast<MetalBuffer*>(buf);
+        TableFor(stage)->setAddress((b && b->buffer) ? b->buffer->gpuAddress() : MTL::GPUAddress{}, SRV_BUFFER_BASE + slot);
     }
 
     void Metal4CommandList::UnbindTextures(ShaderStage stage, unsigned start, int count) {
         if (start + count > MAX_TEXTURE_SLOTS) count = MAX_TEXTURE_SLOTS - start;
-        switch (stage)
+        auto* table = TableFor(stage);
+        for (unsigned i = start; i < start + count; i++)
         {
-        case ShaderStage::Vertex:
-            {
-                for (int i = start; i < start + count; i++)
-                {
-                    vertexTable->setTexture(MTL::ResourceID{}, i);
-                    if (i >= MAX_BUFFER_RANGE) continue;
-                    vertexTable->setAddress(MTL::GPUAddress{}, SRV_BUFFER_BASE + i);
-                }
-                break;
-            }
-        case ShaderStage::Pixel:
-            {
-                for (int i = start; i < start + count; i++)
-                {
-                    fragmentTable->setTexture(MTL::ResourceID{}, i);
-                    if (i >= MAX_BUFFER_RANGE) continue;
-                    fragmentTable->setAddress(MTL::GPUAddress{}, SRV_BUFFER_BASE + i);
-                }
-                break;
-            }
-        case ShaderStage::Compute:
-            {
-                for (int i = start; i < start + count; i++)
-                {
-                    computeTable->setTexture(MTL::ResourceID{}, i);
-                }
-                break;
-            }
+            table->setTexture(MTL::ResourceID{}, i);
+            if (i < MAX_BUFFER_RANGE) table->setAddress(MTL::GPUAddress{}, SRV_BUFFER_BASE + i);
         }
     }
 
@@ -564,8 +489,8 @@ namespace val_cg::rhi::metal {
         }
     }
 
-    void Metal4CommandList::Dispatch(unsigned groupsX, unsigned groupsY, unsigned groupsZ) {
-        if (!computeShader) return;
+    bool Metal4CommandList::PrepareDispatch() {
+        if (!computeShader) return false;
 
         EnsureComputeEncoder();
         for (int i = 0; i < MAX_BUFFER_RANGE; i++)
@@ -596,8 +521,24 @@ namespace val_cg::rhi::metal {
         }
 
         ComputeBarrierIfNeeded();
+        return true;
+    }
+
+    void Metal4CommandList::Dispatch(unsigned groupsX, unsigned groupsY, unsigned groupsZ) {
+        if (!PrepareDispatch()) return;
         computeEncoder->dispatchThreadgroups(MTL::Size(groupsX, groupsY, groupsZ),
             MTL::Size(computeShader->threadsPerGroup, 1, 1));
+    }
+
+    void Metal4CommandList::DispatchThreads(unsigned x, unsigned y, unsigned z,
+                                            unsigned groupX, unsigned groupY, unsigned groupZ) {
+        if (!PrepareDispatch()) return;
+        computeEncoder->dispatchThreads(MTL::Size(x, y, z), MTL::Size(groupX, groupY, groupZ));
+    }
+
+    void Metal4CommandList::DispatchThreadsIndirect(GpuBuffer* args, unsigned argsOffset) {
+        if (!PrepareDispatch()) return;
+        computeEncoder->dispatchThreads(static_cast<MetalBuffer*>(args)->buffer->gpuAddress() + argsOffset);
     }
 
     void Metal4CommandList::CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer) {

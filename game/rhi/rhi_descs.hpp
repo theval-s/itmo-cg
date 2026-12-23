@@ -75,6 +75,7 @@ namespace val_cg::rhi {
         bool        uav     = false;      // create an unordered-access view (compute-writable)
         bool        append  = false;      // UAV carries a hidden append/consume counter
         bool        readback = false;     // CPU-readable staging buffer (CopyBuffer dst + Readback)
+        bool        gpuOnly = false;      // never touched by the CPU; ignored when created with data
     };
 
     struct TextureDesc {

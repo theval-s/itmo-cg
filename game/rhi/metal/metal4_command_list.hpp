@@ -50,6 +50,9 @@ namespace val_cg::rhi::metal {
         void SetComputeShader(GpuShader* cs) override;
         void SetComputeUAV(unsigned slot, GpuBuffer* buf, unsigned initialCount) override;
         void Dispatch(unsigned groupsX, unsigned groupsY, unsigned groupsZ) override;
+        void DispatchThreads(unsigned x, unsigned y, unsigned z,
+                             unsigned groupX, unsigned groupY, unsigned groupZ) override;
+        void DispatchThreadsIndirect(GpuBuffer* args, unsigned argsOffset) override;
         void CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer) override;
         void CopyBuffer(GpuBuffer* dst, GpuBuffer* src) override;
 
@@ -64,6 +67,7 @@ namespace val_cg::rhi::metal {
         // Commands in one MTL4 compute encoder run concurrently: barrier before each one but the first.
         void ComputeBarrierIfNeeded();
         bool computeHasWork = false;
+        bool PrepareDispatch();   // encoder, bindings, barrier; false if no shader is set
         void EndEncoder();
         void FlushPendingClears();
         // Commit the open command buffer and signal frameEvent with the next value.
@@ -116,6 +120,7 @@ namespace val_cg::rhi::metal {
         MTL4::ArgumentTable* vertexTable   = nullptr;
         MTL4::ArgumentTable* fragmentTable = nullptr;
         MTL4::ArgumentTable* computeTable  = nullptr;
+        MTL4::ArgumentTable* TableFor(ShaderStage stage) const;
 
         // ---- Cached state (same as the classic list) ----
         static constexpr int MAX_COLOR_TARGETS = 4;
