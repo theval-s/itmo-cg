@@ -34,12 +34,13 @@ kernel void UpdateVoxels(constant GIParams& p           [[buffer(0)]],
     history[slot] = float4(mix(history[slot].rgb, sum / RAYS, fresh ? 1 : p.blend), 1);
 }
 
-// 3x3x3 Gaussian over the neighbours that have been updated before. Threads: face, list entry.
+// 3x3x3 Gaussian over the neighbours updated in this frame; older values may be out of date. Threads: face, list entry.
 kernel void FilterVoxels(constant GIParams& p           [[buffer(0)]],
                          const device uint*   list        [[buffer(8)]],
                          const device uint*   staticIndex [[buffer(9)]],
                          const device uint*   voxels      [[buffer(10)]],
                          const device float4* history     [[buffer(11)]],
+                         const device uint*   lastFrame   [[buffer(12)]],
                          texture3d<float, access::write> irradiance [[texture(0)]],
                          uint2 id [[thread_position_in_grid]]) {
     const uint3 center = UnpackVoxel(voxels[list[id.y] & ~FRESH]);
@@ -50,8 +51,8 @@ kernel void FilterVoxels(constant GIParams& p           [[buffer(0)]],
                 const int3 coord = int3(center) + int3(x, y, z);
                 if (!InGrid(coord, p)) continue;
                 const uint voxel = staticIndex[VoxelIndex(uint3(coord), p)];
-                if (voxel == EMPTY) continue;
-                sum += history[voxel * 6 + id.x] * float(8 >> (abs(x) + abs(y) + abs(z)));   // a = 0: never updated
+                if (voxel == EMPTY || lastFrame[voxel] != p.frame) continue;
+                sum += history[voxel * 6 + id.x] * float(8 >> (abs(x) + abs(y) + abs(z)));
             }
     const half3 rounded = half3(sum.rgb / sum.a);   // the texture write itself rounds down
     irradiance.write(float4(float3(rounded), 1), uint3(center.xy, center.z + id.x * p.gridSize));

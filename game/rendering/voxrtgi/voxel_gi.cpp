@@ -376,6 +376,7 @@ namespace val_cg {
 
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "FilterVoxels", CS));
         cmd->SetBufferSRV(CS, 3, staticHistory);
+        cmd->SetBufferSRV(CS, 4, lastFrame);
         cmd->SetTexture(CS, 0, staticIrradiance);
         cmd->DispatchThreadsIndirect(updateArgs);
         cmd->UnbindComputeUAVs(0, 1);
