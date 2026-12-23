@@ -65,6 +65,7 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
                          uint3 group     [[threads_per_threadgroup]],
                          uint  simd      [[simdgroup_index_in_threadgroup]],
                          uint  simdCount [[simdgroups_per_threadgroup]]) {
+    if (list[id.z] & FRESH && group.x < RAYS) return;   // cast by the second dispatch, with all rays
     const uint   voxel  = list[id.z] & ~FRESH, face = id.y, slot = voxel * 6 + face;
     const float3 origin = FaceCenter(UnpackVoxel(voxels[voxel]), face, p);
     const uint   index  = FirstRay(voxel, group.x, p) + id.x;   // of the ray
