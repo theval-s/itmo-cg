@@ -327,6 +327,7 @@ namespace val_cg {
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
         staticLight = CreateGpuBuffer(voxelCount, sizeof(unsigned));
+        sunBlocked  = CreateGpuBuffer(voxelCount, sizeof(unsigned));
 
         rhi::TextureDesc td;
         td.width  = td.height = static_cast<int>(gridSize);
@@ -375,9 +376,19 @@ namespace val_cg {
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
         cmd->SetAccelerationStructure(CS, 0, tlas);
-        cmd->SetComputeShader(dev->CreateShader(LIT_SHADER, "LitStatic", CS));
         cmd->SetBufferSRV(CS, 1, staticVoxels);
+        const Float4 sunDir = sun->GetLightData().dirOrPos;
+        if (sunDir.x != cachedSun.x || sunDir.y != cachedSun.y || sunDir.z != cachedSun.z)   // also true in the first frame
+        {
+            cachedSun = sunDir;
+            cmd->SetComputeShader(dev->CreateShader(LIT_SHADER, "CacheSunRays", CS));
+            cmd->SetComputeUAV(0, sunBlocked);
+            cmd->DispatchThreads(voxelCount, 1, 1, 64, 1, 1);
+        }
+
+        cmd->SetComputeShader(dev->CreateShader(LIT_SHADER, "LitStatic", CS));
         cmd->SetBufferSRV(CS, 2, staticColors);
+        cmd->SetBufferSRV(CS, 3, sunBlocked);
         cmd->SetComputeUAV(0, staticLight);
         cmd->DispatchThreads(voxelCount, 1, 1, 64, 1, 1);
 

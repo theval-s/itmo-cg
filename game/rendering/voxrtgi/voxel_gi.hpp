@@ -116,6 +116,8 @@ namespace val_cg {
         VoxelSet        statics, dynamics;
         unsigned        frame       = 1;
         rhi::GpuBuffer* staticLight = nullptr;   // V: colour of the voxel if the sun reaches it, otherwise 0
+        rhi::GpuBuffer* sunBlocked  = nullptr;   // V: bit per point of the lit test that the street hides from the sun
+        math::Float4    cachedSun{};             // direction sunBlocked belongs to
 
         // ---- Only for VAL_GI_DUMP and VAL_GI_COUNTS ----
         rhi::GpuBuffer* dump        = nullptr;   // float4 per pixel
