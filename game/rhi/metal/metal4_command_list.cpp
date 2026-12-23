@@ -6,8 +6,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <Metal/MTL4AccelerationStructure.hpp>   // missing from Metal.hpp
@@ -35,6 +37,18 @@ namespace val_cg::rhi::metal {
             allocators[i] = device->newCommandAllocator();
             ring[i] = device->newBuffer(RING_SIZE, MTL::ResourceStorageModeShared);
             residency->addAllocation(ring[i]);
+
+            auto* chd = MTL4::CounterHeapDescriptor::alloc()->init();
+            chd->setType(MTL4::CounterHeapTypeTimestamp);
+            chd->setCount(MAX_TIME_MARKS);
+            timeHeaps[i] = device->newCounterHeap(chd, nullptr);
+            chd->release();
+            if (!timeHeaps[i]) throw std::runtime_error("failed to create a counter heap");
+        }
+        if (const char* t = std::getenv("VAL_TIMERS"))
+        {
+            printTimes = true;
+            timePasses = std::atoi(t) != 0;
         }
         if (residency) residency->commit();   // the rings were just added
 
@@ -52,6 +66,7 @@ namespace val_cg::rhi::metal {
         {
             if (allocators[i]) allocators[i]->release();
             if (ring[i]) ring[i]->release();
+            if (timeHeaps[i]) timeHeaps[i]->release();
         }
         if (cmdBuf) cmdBuf->release();
         if (frameEvent) frameEvent->release();
@@ -141,21 +156,67 @@ namespace val_cg::rhi::metal {
         pixels->release();
     }
 
+    // ---------------------------------------------------------------- GPU timers
+
+    void Metal4CommandList::WriteTimestamp(const char* name) {
+        if (timeNames[slot].size() >= MAX_TIME_MARKS) throw std::runtime_error("too many time marks");
+        cmdBuf->writeTimestampIntoHeap(timeHeaps[slot], timeNames[slot].size());
+        timeNames[slot].push_back(name);
+    }
+
+    void Metal4CommandList::TimeMark(const char* name) {
+        if (!timePasses) return;
+        BeginFrameIfNeeded();
+        EndEncoder();   // the command buffer writes timestamps only between encoders
+        WriteTimestamp(name);
+    }
+
+    void Metal4CommandList::ReadTimestamps() {
+        auto& names = timeNames[slot];
+        if (names.empty()) return;
+        auto* data = timeHeaps[slot]->resolveCounterRange(NS::Range(0, names.size()));
+        const auto* ticks = static_cast<const uint64_t*>(data->bytes());
+        const double msPerTick = 1000.0 / static_cast<double>(device->queryTimestampFrequency());
+
+        auto add = [](std::vector<PassTime>& list, const char* name, double ms) {
+            for (PassTime& t : list)
+                if (std::string_view(t.name) == name) { t.ms += ms; return; }
+            list.push_back({name, ms});
+        };
+        passTimes.clear();
+        for (size_t i = 1; i + 1 < names.size(); i++)
+            add(passTimes, names[i], static_cast<double>(ticks[i] - ticks[i - 1]) * msPerTick);
+        add(passTimes, "frame", static_cast<double>(ticks[names.size() - 1] - ticks[0]) * msPerTick);
+        names.clear();
+
+        if (!printTimes || frameIndex == MAX_FRAMES_IN_FLIGHT) return;   // the first frame also contains loading
+        for (const PassTime& t : passTimes) add(timeSums, t.name, t.ms);
+        if (++summedFrames < 60) return;
+        std::cout << "[gpu ms]" << std::fixed << std::setprecision(3);
+        for (const PassTime& t : timeSums) std::cout << "  " << t.name << " " << t.ms / summedFrames;
+        std::cout << std::defaultfloat << std::endl;
+        timeSums.clear();
+        summedFrames = 0;
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     void Metal4CommandList::BeginFrameIfNeeded() {
         if (cmdBufOpen) return;
-        if (!framePool)
+        const bool newFrame = !framePool;
+        if (newFrame)
         {
             slot = frameIndex % MAX_FRAMES_IN_FLIGHT;
             frameEvent->waitUntilSignaledValue(slotDoneValue[slot], DISPATCH_TIME_FOREVER);
             allocators[slot]->reset();
             ringOffset = 0;
             framePool = NS::AutoreleasePool::alloc()->init();
+            ReadTimestamps();
             BeginCaptureIfRequested();
         }
         cmdBuf->beginCommandBuffer(allocators[slot]);
         cmdBufOpen = true;
+        if (newFrame) WriteTimestamp("");
 
         if (!drawable)
         {
@@ -184,6 +245,8 @@ namespace val_cg::rhi::metal {
     void Metal4CommandList::EndFrame() {
         FlushPendingClears();
         BeginFrameIfNeeded();   // a frame with no draws still presents
+        EndEncoder();
+        WriteTimestamp("");
         SaveScreenshotIfRequested();
         Commit();
         slotDoneValue[slot] = eventValue;

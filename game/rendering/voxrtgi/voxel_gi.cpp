@@ -115,6 +115,7 @@ namespace val_cg {
         auto* shadows = game->GetShadowManager();
         UpdateParams();
         BuildScene();
+        cmd->TimeMark("tlas");
 
         rhi::GpuRenderTarget* bb = dev->GetBackbuffer();
         cmd->SetRenderTargets(&bb, 1, nullptr);

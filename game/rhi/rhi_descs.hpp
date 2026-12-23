@@ -107,6 +107,12 @@ namespace val_cg::rhi {
         unsigned                  mask      = 0xff;      // a ray sees the instance if the masks share a bit
     };
 
+    // GPU time of one pass, see CommandList::TimeMark.
+    struct PassTime {
+        const char* name = "";
+        double      ms   = 0.0;
+    };
+
     // A complete pipeline: shaders + vertex layout + fixed-function state.
     // Maps to a Metal/D3D12 PSO; on D3D11 the backend expands it into the
     // individual VS/PS/IA/RS/OM state objects (deduplicated by the state cache).

@@ -44,7 +44,9 @@ namespace val_cg::rhi::metal {
         layer->setDevice(device);
         layer->setPixelFormat(MTL::PixelFormatBGRA8Unorm);
         layer->setDrawableSize(CGSize(width, height));
-        layer->setDisplaySyncEnabled(true);
+        // VAL_VSYNC=0: with vsync on the GPU lowers its clock and every timing gets longer
+        const char* vsync = std::getenv("VAL_VSYNC");
+        layer->setDisplaySyncEnabled(!vsync || std::atoi(vsync) != 0);
         layer->setFramebufferOnly(true);
 
         if (metal4)

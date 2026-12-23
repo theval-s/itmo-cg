@@ -10,6 +10,7 @@
 #include "rhi_descs.hpp"
 #include "rhi_resources.hpp"
 #include <stdexcept>
+#include <vector>
 
 namespace val_cg::rhi {
 
@@ -74,6 +75,15 @@ namespace val_cg::rhi {
         // Copy the entire contents of `src` into `dst` (same byte width). Used to
         // stage a compute result into a readback buffer before GpuBuffer::Readback.
         virtual void CopyBuffer(GpuBuffer* dst, GpuBuffer* src) = 0;
+
+        // ---- GPU timers ----
+        // Everything since the previous mark was `name` (a string literal). Ends the current encoder.
+        virtual void TimeMark(const char* name) {}
+        // The newest finished frame: one entry per mark name, then "frame" = the whole GPU frame.
+        virtual const std::vector<PassTime>& PassTimes() const {
+            static const std::vector<PassTime> none;
+            return none;
+        }
 
         // Convenience: unbind a contiguous range of textures (avoids RTV/SRV hazards).
         virtual void UnbindTextures(ShaderStage stage, unsigned slot, int count) = 0;

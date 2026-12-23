@@ -44,6 +44,7 @@ namespace val_cg {
 
         // 1. Shadow depth pass
         if (shadowManager) shadowManager->RenderShadowMaps();
+        cmd->TimeMark("shadows");
 
         // 2. Clear the scene depth buffer
         cmd->ClearDepth(dev->GetDepthBuffer(), 1.f);
@@ -51,12 +52,14 @@ namespace val_cg {
         if (renderingSystem) {
             // 3. Deferred geometry pass: fills G-buffer + depth
             renderingSystem->GeometryPass();
+            cmd->TimeMark("gbuffer");
 
             // 4. Clear backbuffer then deferred lighting pass
             const float black[4] = {0.f, 0.f, 0.f, 1.f};
             cmd->ClearRenderTarget(dev->GetBackbuffer(), black);
             if (voxelGI) voxelGI->Lighting();
             else renderingSystem->LightingPass();
+            cmd->TimeMark("lighting");
 
             // 4b. GPU picking — G-buffer is filled this frame, read it before the
             // forward pass rebinds the depth buffer as a render target.
@@ -82,6 +85,7 @@ namespace val_cg {
         if (debugDraw && shadowManager) {
             shadowManager->DrawDebugShadowMaps();
         }
+        cmd->TimeMark("forward");
     }
 
     void Game::Exit() {

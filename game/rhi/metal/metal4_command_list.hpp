@@ -7,11 +7,12 @@
 #include "metal_resources.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace NS   { class AutoreleasePool; }
 namespace CA   { class MetalLayer; class MetalDrawable; }
 namespace MTL  { class Device; class Buffer; class SharedEvent; class ResidencySet; class AccelerationStructure; }
-namespace MTL4 { class AccelerationStructureDescriptor; class CommandQueue; class RenderPassDescriptor; class CommandAllocator; class CommandBuffer; class ArgumentTable;
+namespace MTL4 { class AccelerationStructureDescriptor; class CounterHeap; class CommandQueue; class RenderPassDescriptor; class CommandAllocator; class CommandBuffer; class ArgumentTable;
                  class RenderCommandEncoder; class ComputeCommandEncoder; }
 
 namespace val_cg::rhi::metal {
@@ -63,6 +64,9 @@ namespace val_cg::rhi::metal {
         void UnbindTextures(ShaderStage stage, unsigned slot, int count) override;
         void UnbindComputeUAVs(unsigned slot, int count) override;
 
+        void TimeMark(const char* name) override;
+        const std::vector<PassTime>& PassTimes() const override { return passTimes; }
+
     private:
         // ---- Lifecycle ----
         void BeginFrameIfNeeded();
@@ -89,6 +93,21 @@ namespace val_cg::rhi::metal {
         const char* screenshotPath  = nullptr;
         int         screenshotFrame = 60;
 
+        static constexpr int MAX_FRAMES_IN_FLIGHT = 3;
+
+        // ---- GPU timers ----
+        // VAL_TIMERS=1 times and prints every pass, VAL_TIMERS=0 prints only the frame total.
+        static constexpr unsigned MAX_TIME_MARKS = 64;
+        void WriteTimestamp(const char* name);
+        void ReadTimestamps();   // of the frame that used this slot before
+        bool timePasses = false;
+        bool printTimes = false;
+        MTL4::CounterHeap*       timeHeaps[MAX_FRAMES_IN_FLIGHT] = {};
+        std::vector<const char*> timeNames[MAX_FRAMES_IN_FLIGHT];        // one per timestamp
+        std::vector<PassTime>    passTimes;           // newest finished frame
+        std::vector<PassTime>    timeSums;            // since the last print
+        int                      summedFrames = 0;
+
         // ---- Owned by the device ----
         MTL::Device*        device     = nullptr;
         MTL4::CommandQueue* queue      = nullptr;
@@ -97,7 +116,6 @@ namespace val_cg::rhi::metal {
         MetalRenderTarget*  backbuffer = nullptr;
 
         // ---- Frames in flight: slot = frameIndex % MAX_FRAMES_IN_FLIGHT ----
-        static constexpr int MAX_FRAMES_IN_FLIGHT = 3;
         MTL4::CommandAllocator* allocators[MAX_FRAMES_IN_FLIGHT] = {};   // command memory per slot
         MTL::SharedEvent*       frameEvent = nullptr;   // GPU-signalled counter, replaces the semaphore
         uint64_t                eventValue = 0;          // last value a commit asked to signal
