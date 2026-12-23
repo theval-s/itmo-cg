@@ -24,7 +24,7 @@ namespace val_cg {
         math::Float3 skyColor{0.45f, 0.6f, 0.9f};
         unsigned view      = 0;       // VAL_GI_VIEW: 0 = final image, 1-8 in debug.metal, 9-11 in lighting.metal
         bool     enabled   = true;    // VAL_GI=0: constant ambient light
-        bool     whiteTest = false;   // VAL_GI_WHITE=1: every ray returns 1, so all irradiance must be 1
+        bool     whiteTest = false;   // VAL_GI_WHITE=1: every correct ray returns 1, so all irradiance must be 1
         bool     skyLight  = false;   // VAL_GI_SKY=1: rays that hit nothing see the sky
 
     private:

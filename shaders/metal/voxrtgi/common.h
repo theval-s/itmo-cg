@@ -24,7 +24,7 @@ struct GIParams {
     uint     frame;           // starts at 2, see TagVisible
     float    blend;           // share of the new value when it is blended into the history
     uint     giOff;           // constant ambient light instead
-    uint     whiteTest;       // every ray returns 1, so all irradiance must be 1
+    uint     whiteTest;       // every correct ray returns 1, so all irradiance must be 1
     uint     skyLight;        // rays that hit nothing see the sky
     uint     padding[3];
 };
