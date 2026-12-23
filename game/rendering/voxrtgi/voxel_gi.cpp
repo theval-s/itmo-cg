@@ -27,7 +27,8 @@ namespace val_cg {
         constexpr char TAG_SHADER[]        = "./shaders/metal/voxrtgi/tag.metal";
         constexpr char UPDATE_SHADER[]     = "./shaders/metal/voxrtgi/update.metal";
 
-        constexpr unsigned ARGS = 13;   // length of VoxelSet::args, see ResetList in tag.metal
+        // VoxelSet::args, see ResetList in tag.metal: 0 = one thread per ray, VOXEL_ARGS = one per voxel
+        constexpr unsigned ARGS = 13, VOXEL_ARGS = 6 * sizeof(unsigned);
 
         constexpr unsigned MASK_STATIC = 1, MASK_DYNAMIC = 2;   // same in common.h
 
@@ -377,7 +378,7 @@ namespace val_cg {
         cmd->SetComputeShader(dev->CreateShader(LIT_SHADER, "LitDynamic", CS));
         cmd->SetBufferSRV(CS, 1, dynamics.list);
         cmd->SetComputeUAV(0, dynamics.lastFrame);
-        cmd->DispatchThreadsIndirect(dynamics.args, 6 * sizeof(unsigned));
+        cmd->DispatchThreadsIndirect(dynamics.args, VOXEL_ARGS);
     }
 
     void VoxelGI::TagVisibleVoxels() {
@@ -436,7 +437,7 @@ namespace val_cg {
             cmd->SetBufferSRV(CS, 3, set->history);
             cmd->SetBufferSRV(CS, 4, set->lastFrame);
             cmd->SetTexture(CS, 0, set->irradiance);
-            cmd->DispatchThreadsIndirect(set->args);
+            cmd->DispatchThreadsIndirect(set->args, VOXEL_ARGS);
         }
         cmd->UnbindTextures(CS, 0, 5);
     }
@@ -452,7 +453,7 @@ namespace val_cg {
             unsigned args[ARGS];
             game->GetCommandList()->CopyBuffer(argsStaging, set->args);
             argsStaging->Readback(args, sizeof(args));
-            std::cout << (set == &statics ? ": street " : ", dragon ") << args[1] << " voxels, " << args[12] << " fresh";
+            std::cout << (set == &statics ? ": street " : ", dragon ") << args[2] << " voxels, " << args[12] << " fresh";
         }
         std::cout << "\n";
     }

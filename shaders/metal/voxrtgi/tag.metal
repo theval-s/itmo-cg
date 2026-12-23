@@ -1,9 +1,9 @@
 // Every frame: the list of street voxels that the visible pixels read.
 #include "common.h"
 
-// Two indirect dispatches (threads, then group size): 6 faces x voxels, and one thread per voxel. Then the fresh voxels.
+// Two indirect dispatches (threads, then group size): one thread per ray, and one per voxel. Then the number of fresh voxels.
 kernel void ResetList(device uint* args [[buffer(16)]]) {
-    const uint start[13] = {6, 0, 1, 6, 10, 1,  0, 1, 1, 64, 1, 1,  0};
+    const uint start[13] = {RAYS, 6, 0, RAYS, 1, 1,  0, 1, 1, 64, 1, 1,  0};
     for (uint i = 0; i < 13; i++) args[i] = start[i];
 }
 

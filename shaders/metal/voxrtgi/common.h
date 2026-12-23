@@ -119,13 +119,13 @@ inline float3 DynamicNormal(const device void* primitiveData, constant GIParams&
 constant uint FRESH = 0x80000000;   // in an update list: the voxel has no value from the previous frame
 constant uint LIT   = 0x80000000;   // in dynamicFrame: the sun reaches the voxel
 
-// Adds a voxel to an update list, once per frame. args[1] and args[6] = length of the list, args[12] = fresh ones.
+// Adds a voxel to an update list, once per frame. args[2] and args[6] = length of the list, args[12] = fresh ones.
 inline void AddToList(uint voxel, device atomic_uint* lastFrame, device uint* list, device atomic_uint* args, constant GIParams& p) {
     if (atomic_load_explicit(&lastFrame[voxel], memory_order_relaxed) == p.frame) return;   // cheaper than an exchange
     const uint last = atomic_exchange_explicit(&lastFrame[voxel], p.frame, memory_order_relaxed) & ~LIT;
     if (last == p.frame) return;
     const bool fresh = last + 1 != p.frame;
-    const uint slot  = atomic_fetch_add_explicit(&args[1], 1, memory_order_relaxed);
+    const uint slot  = atomic_fetch_add_explicit(&args[2], 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&args[6], 1, memory_order_relaxed);
     if (fresh) atomic_fetch_add_explicit(&args[12], 1, memory_order_relaxed);
     list[slot] = voxel | (fresh ? FRESH : 0);
