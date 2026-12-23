@@ -7,6 +7,7 @@
 //
 #pragma once
 #include "rhi_enums.hpp"
+#include "rhi_descs.hpp"
 #include "rhi_resources.hpp"
 #include <stdexcept>
 
@@ -56,6 +57,15 @@ namespace val_cg::rhi {
                                      unsigned groupX, unsigned groupY, unsigned groupZ) { NotSupported(); }
         // The GPU buffer holds 6 uints: threads xyz, threads per group xyz.
         virtual void DispatchThreadsIndirect(GpuBuffer* args, unsigned argsOffset = 0) { NotSupported(); }
+
+        // ---- Ray tracing ----
+        // Shares the slots of SetBufferSRV.
+        virtual void SetAccelerationStructure(ShaderStage stage, unsigned slot,
+                                              GpuAccelerationStructure* as) { NotSupported(); }
+        // Rebuild in this frame; hits return the index into `instances` as instance_id.
+        virtual void BuildTLAS(GpuAccelerationStructure* tlas, const InstanceDesc* instances,
+                               unsigned count) { NotSupported(); }
+
         // Copy the hidden append-counter of `appendBuffer` into `dst` at `dstOffset`
         // (used to feed an indirect-draw InstanceCount from a GPU-computed count).
         virtual void CopyStructureCount(GpuBuffer* dst, unsigned dstOffset,

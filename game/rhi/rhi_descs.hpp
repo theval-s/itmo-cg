@@ -10,6 +10,8 @@
 namespace val_cg::rhi {
 
     class GpuShader;  // forward (referenced by PipelineDesc)
+    class GpuBuffer;
+    class GpuAccelerationStructure;
 
     // One vertex-buffer attribute. offset == APPEND packs it after the previous one.
     struct VertexAttribute {
@@ -87,6 +89,22 @@ namespace val_cg::rhi {
         int           depth     = 1;   // > 1 makes a 3D texture
         int           mipLevels = 1;
         const void*   initialData = nullptr;   // all mips, tightly packed, largest first
+    };
+
+    // Input of CreateBLAS: float3 position at the start of each vertex, 32-bit indices, all opaque.
+    struct GeometryDesc {
+        GpuBuffer* vertices        = nullptr;
+        unsigned   vertexStride    = 0;
+        GpuBuffer* indices         = nullptr;
+        unsigned   triangleCount   = 0;
+        GpuBuffer* primitiveData   = nullptr;   // optional, copied into the BLAS and returned with each hit
+        unsigned   primitiveStride = 0;
+    };
+
+    struct InstanceDesc {
+        GpuAccelerationStructure* blas      = nullptr;
+        const float*              transform = nullptr;   // 4x4 row-major, row vectors (math::Matrix as it is)
+        unsigned                  mask      = 0xff;      // a ray sees the instance if the masks share a bit
     };
 
     // A complete pipeline: shaders + vertex layout + fixed-function state.

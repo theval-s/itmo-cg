@@ -10,8 +10,8 @@
 
 namespace NS   { class AutoreleasePool; }
 namespace CA   { class MetalLayer; class MetalDrawable; }
-namespace MTL  { class Device; class Buffer; class SharedEvent; class ResidencySet; }
-namespace MTL4 { class CommandQueue; class RenderPassDescriptor; class CommandAllocator; class CommandBuffer; class ArgumentTable;
+namespace MTL  { class Device; class Buffer; class SharedEvent; class ResidencySet; class AccelerationStructure; }
+namespace MTL4 { class AccelerationStructureDescriptor; class CommandQueue; class RenderPassDescriptor; class CommandAllocator; class CommandBuffer; class ArgumentTable;
                  class RenderCommandEncoder; class ComputeCommandEncoder; }
 
 namespace val_cg::rhi::metal {
@@ -53,6 +53,10 @@ namespace val_cg::rhi::metal {
         void DispatchThreads(unsigned x, unsigned y, unsigned z,
                              unsigned groupX, unsigned groupY, unsigned groupZ) override;
         void DispatchThreadsIndirect(GpuBuffer* args, unsigned argsOffset) override;
+        void SetAccelerationStructure(ShaderStage stage, unsigned slot, GpuAccelerationStructure* as) override;
+        void BuildTLAS(GpuAccelerationStructure* tlas, const InstanceDesc* instances, unsigned count) override;
+        void BuildAccelerationStructure(MTL::AccelerationStructure* as, MTL4::AccelerationStructureDescriptor* descriptor,
+                                        MTL::Buffer* scratch);   // also used by MetalDevice::CreateBLAS
         void CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer) override;
         void CopyBuffer(GpuBuffer* dst, GpuBuffer* src) override;
 

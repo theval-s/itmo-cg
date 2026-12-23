@@ -38,6 +38,9 @@ namespace val_cg::rhi::metal {
         GpuRenderTarget* CreateRenderTarget(const TextureDesc& desc, GpuTexture** outTexture) override;
         GpuDepthTarget*  CreateDepthTarget(const TextureDesc& desc, GpuTexture** outTexture) override;
 
+        GpuAccelerationStructure* CreateBLAS(const GeometryDesc& desc) override;
+        GpuAccelerationStructure* CreateTLAS(unsigned maxInstances) override;
+
         GpuRenderTarget* GetBackbuffer()   override { return &backbuffer; }
         GpuDepthTarget*  GetDepthBuffer()  override { return &depthTarget; }
         GpuTexture*      GetDepthTexture() override { return &depthTexture; }
@@ -80,6 +83,7 @@ namespace val_cg::rhi::metal {
         std::vector<std::unique_ptr<GpuRenderTarget>> renderTargets;
         std::vector<std::unique_ptr<GpuDepthTarget>>  depthTargets;
         std::vector<std::unique_ptr<GpuSampler>>      samplers;
+        std::vector<std::unique_ptr<GpuAccelerationStructure>> accelerationStructures;
 
         // ---- Shader caches ----
         //

@@ -13,7 +13,7 @@
 #include "../rhi_resources.hpp"
 #include "../rhi_enums.hpp"
 
-namespace MTL { class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; class SamplerState; class ComputePipelineState; }
+namespace MTL { class AccelerationStructure; class Texture; class Buffer; class Function; class RenderPipelineState; class DepthStencilState; class SamplerState; class ComputePipelineState; }
 
 namespace val_cg::rhi::metal {
     class MetalCommandListBase;
@@ -105,6 +105,14 @@ namespace val_cg::rhi::metal {
         MTL::Texture* texture = nullptr;
         bool  hasPendingClear = false;
         float clearDepth      = 1.f;
+    };
+
+    class MetalAccelerationStructure : public GpuAccelerationStructure {
+    public:
+        MTL::AccelerationStructure* handle = nullptr;
+        MTL::Buffer* scratch      = nullptr;   // TLAS only: kept for the rebuild every frame
+        unsigned     maxInstances = 0;         // TLAS only
+        ~MetalAccelerationStructure() override;
     };
 
     class MetalSampler : public GpuSampler {

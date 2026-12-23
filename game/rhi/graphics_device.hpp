@@ -10,6 +10,7 @@
 #include "rhi_resources.hpp"
 #include "command_list.hpp"
 #include <memory>
+#include <stdexcept>
 
 namespace val_cg::rhi {
 
@@ -34,6 +35,16 @@ namespace val_cg::rhi {
         // pass `outTexture` to also get its sampleable SRV view.
         virtual GpuRenderTarget* CreateRenderTarget(const TextureDesc& desc, GpuTexture** outTexture = nullptr) = 0;
         virtual GpuDepthTarget*  CreateDepthTarget(const TextureDesc& desc, GpuTexture** outTexture = nullptr) = 0;
+
+        // ---- Ray tracing ----
+        // Builds right away and waits for the GPU: only for loading.
+        virtual GpuAccelerationStructure* CreateBLAS(const GeometryDesc& desc) {
+            throw std::runtime_error("ray tracing not supported by this backend");
+        }
+        // Only allocates; fill it with CommandList::BuildTLAS.
+        virtual GpuAccelerationStructure* CreateTLAS(unsigned maxInstances) {
+            throw std::runtime_error("ray tracing not supported by this backend");
+        }
 
         // ---- Swapchain ----
         virtual GpuRenderTarget* GetBackbuffer()    = 0;

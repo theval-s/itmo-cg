@@ -51,6 +51,12 @@ namespace val_cg::rhi {
         virtual ~GpuDepthTarget() = default;
     };
 
+    // Ray tracing: a BLAS holds one mesh, a TLAS holds placed instances of BLASes.
+    class GpuAccelerationStructure {
+    public:
+        virtual ~GpuAccelerationStructure() = default;
+    };
+
     class GpuSampler {
     public:
         virtual ~GpuSampler() = default;

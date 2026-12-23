@@ -10,9 +10,16 @@
 #include <string>
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
+#include <Metal/MTL4AccelerationStructure.hpp>   // missing from Metal.hpp
 #include <QuartzCore/QuartzCore.hpp>
 
 namespace val_cg::rhi::metal {
+
+    namespace {
+        constexpr MTL::Stages COMPUTE_STAGES = MTL::StageDispatch | MTL::StageBlit | MTL::StageAccelerationStructure;
+        constexpr MTL::Stages RENDER_STAGES  = MTL::StageVertex | MTL::StageFragment;
+        constexpr MTL::Stages ALL_STAGES     = COMPUTE_STAGES | RENDER_STAGES;
+    }
 
     Metal4CommandList::Metal4CommandList(MTL::Device* device, MTL4::CommandQueue* queue,
                                          MTL::ResidencySet* residency, CA::MetalLayer* layer,
@@ -243,8 +250,7 @@ namespace val_cg::rhi::metal {
         if (needsEncoder)
         {
             renderEncoder = cmdBuf->renderCommandEncoder(rpd);
-            renderEncoder->barrierAfterQueueStages(MTL::StageVertex | MTL::StageFragment | MTL::StageDispatch | MTL::StageBlit,
-                                                 MTL::StageVertex | MTL::StageFragment, MTL4::VisibilityOptionDevice);
+            renderEncoder->barrierAfterQueueStages(ALL_STAGES, RENDER_STAGES, MTL4::VisibilityOptionDevice);
             renderEncoder->setArgumentTable(vertexTable, MTL::RenderStageVertex);
             renderEncoder->setArgumentTable(fragmentTable, MTL::RenderStageFragment);
             renderEncoder->setViewport(MTL::Viewport(viewport[0], viewport[1], viewport[2], viewport[3], 0.0, 1.0));
@@ -260,17 +266,14 @@ namespace val_cg::rhi::metal {
         BeginFrameIfNeeded();
         EndEncoder();
         computeEncoder = cmdBuf->computeCommandEncoder();
-        computeEncoder->barrierAfterQueueStages(
-            MTL::StageVertex | MTL::StageFragment | MTL::StageDispatch | MTL::StageBlit,
-            MTL::StageDispatch | MTL::StageBlit, MTL4::VisibilityOptionDevice);
+        computeEncoder->barrierAfterQueueStages(ALL_STAGES, COMPUTE_STAGES, MTL4::VisibilityOptionDevice);
         computeEncoder->setArgumentTable(computeTable);
         computeHasWork = false;
     }
 
     void Metal4CommandList::ComputeBarrierIfNeeded() {
         if (computeHasWork)
-            computeEncoder->barrierAfterEncoderStages(MTL::StageDispatch | MTL::StageBlit,
-                MTL::StageDispatch | MTL::StageBlit, MTL4::VisibilityOptionDevice);
+            computeEncoder->barrierAfterEncoderStages(COMPUTE_STAGES, COMPUTE_STAGES, MTL4::VisibilityOptionDevice);
         computeHasWork = true;
     }
 
@@ -539,6 +542,53 @@ namespace val_cg::rhi::metal {
     void Metal4CommandList::DispatchThreadsIndirect(GpuBuffer* args, unsigned argsOffset) {
         if (!PrepareDispatch()) return;
         computeEncoder->dispatchThreads(static_cast<MetalBuffer*>(args)->buffer->gpuAddress() + argsOffset);
+    }
+
+    // ---------------------------------------------------------------- ray tracing
+
+    void Metal4CommandList::SetAccelerationStructure(ShaderStage stage, unsigned slot, GpuAccelerationStructure* as) {
+        if (slot >= MAX_BUFFER_RANGE) throw std::runtime_error("Buffer SRV slot out of range: " + std::to_string(slot));
+        TableFor(stage)->setResource(static_cast<MetalAccelerationStructure*>(as)->handle->gpuResourceID(),
+                                     SRV_BUFFER_BASE + slot);
+    }
+
+    void Metal4CommandList::BuildAccelerationStructure(MTL::AccelerationStructure* as,
+                                                       MTL4::AccelerationStructureDescriptor* descriptor,
+                                                       MTL::Buffer* scratch) {
+        EnsureComputeEncoder();
+        ComputeBarrierIfNeeded();
+        computeEncoder->buildAccelerationStructure(as, descriptor,
+                                                   MTL4::BufferRange::Make(scratch->gpuAddress(), scratch->length()));
+    }
+
+    void Metal4CommandList::BuildTLAS(GpuAccelerationStructure* tlas, const InstanceDesc* instances, unsigned count) {
+        auto* as = static_cast<MetalAccelerationStructure*>(tlas);
+        if (count > as->maxInstances) throw std::runtime_error("too many TLAS instances");
+        BeginFrameIfNeeded();   // the ring slot is only known inside a frame
+
+        std::vector<MTL::IndirectAccelerationStructureInstanceDescriptor> data(count);
+        for (unsigned i = 0; i < count; i++)
+        {
+            const float* m = instances[i].transform;
+            // rows of a row-vector matrix = columns of Metal's column-vector matrix
+            for (int c = 0; c < 4; c++)
+                data[i].transformationMatrix.columns[c] = MTL::PackedFloat3(m[4 * c], m[4 * c + 1], m[4 * c + 2]);
+            data[i].options = MTL::AccelerationStructureInstanceOptionOpaque;
+            data[i].mask    = instances[i].mask;
+            data[i].intersectionFunctionTableOffset = 0;
+            data[i].userID  = i;
+            data[i].accelerationStructureID =
+                static_cast<MetalAccelerationStructure*>(instances[i].blas)->handle->gpuResourceID();
+        }
+        const size_t bytes = data.size() * sizeof(data[0]);
+
+        auto* descriptor = MTL4::InstanceAccelerationStructureDescriptor::alloc()->init();
+        descriptor->setInstanceDescriptorBuffer(MTL4::BufferRange::Make(PushConstants(data.data(), bytes), bytes));
+        descriptor->setInstanceDescriptorType(MTL::AccelerationStructureInstanceDescriptorTypeIndirect);
+        descriptor->setInstanceDescriptorStride(sizeof(data[0]));
+        descriptor->setInstanceCount(count);
+        BuildAccelerationStructure(as->handle, descriptor, as->scratch);
+        descriptor->release();
     }
 
     void Metal4CommandList::CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer) {

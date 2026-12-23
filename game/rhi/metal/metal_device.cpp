@@ -6,11 +6,13 @@
 #include "utils/image_loader.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
+#include <Metal/MTL4AccelerationStructure.hpp>   // missing from Metal.hpp
 #include <QuartzCore/QuartzCore.hpp>
 #include <iostream>
 #include <sstream>
@@ -530,6 +532,81 @@ namespace val_cg::rhi::metal {
         }
         pool->release();
         return dt;
+    }
+
+    // ---------------------------------------------------------------- ray tracing
+
+    GpuAccelerationStructure* MetalDevice::CreateBLAS(const GeometryDesc& desc) {
+        if (!metal4) return GraphicsDevice::CreateBLAS(desc);   // throws
+        NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+        auto range = [](GpuBuffer* b) {
+            const auto* buf = static_cast<MetalBuffer*>(b)->buffer;
+            return MTL4::BufferRange::Make(buf->gpuAddress(), buf->length());
+        };
+
+        auto* geometry = MTL4::AccelerationStructureTriangleGeometryDescriptor::alloc()->init();
+        geometry->setVertexBuffer(range(desc.vertices));
+        geometry->setVertexFormat(MTL::AttributeFormatFloat3);
+        geometry->setVertexStride(desc.vertexStride);
+        geometry->setIndexBuffer(range(desc.indices));
+        geometry->setIndexType(MTL::IndexTypeUInt32);
+        geometry->setTriangleCount(desc.triangleCount);
+        geometry->setOpaque(true);
+        if (desc.primitiveData)
+        {
+            geometry->setPrimitiveDataBuffer(range(desc.primitiveData));
+            geometry->setPrimitiveDataStride(desc.primitiveStride);
+            geometry->setPrimitiveDataElementSize(desc.primitiveStride);
+        }
+        auto* descriptor = MTL4::PrimitiveAccelerationStructureDescriptor::alloc()->init();
+        descriptor->setGeometryDescriptors(NS::Array::array(geometry));
+        descriptor->setUsage(MTL::AccelerationStructureUsagePreferFastIntersection);
+
+        const auto sizes = device->accelerationStructureSizes(descriptor);
+        auto* blas = Own<MetalAccelerationStructure>(accelerationStructures);
+        blas->handle = device->newAccelerationStructure(sizes.accelerationStructureSize);
+        auto* scratch = device->newBuffer(sizes.buildScratchBufferSize, MTL::ResourceStorageModePrivate);
+        if (!blas->handle || !scratch) throw std::runtime_error("failed to allocate a BLAS");
+        MakeResident(blas->handle);
+        MakeResident(scratch);
+
+        commandList->SubmitAndWait();   // finish earlier work, so that only the build is timed
+        const auto start = std::chrono::steady_clock::now();
+        static_cast<Metal4CommandList*>(commandList.get())->BuildAccelerationStructure(blas->handle, descriptor, scratch);
+        commandList->SubmitAndWait();
+        const std::chrono::duration<double, std::milli> ms = std::chrono::steady_clock::now() - start;
+        std::cout << "[blas] " << desc.triangleCount << " triangles, " << sizes.accelerationStructureSize / 1e6
+                  << " MB (+" << sizes.buildScratchBufferSize / 1e6 << " MB while building), " << ms.count() << " ms\n";
+
+        residency->removeAllocation(scratch);
+        residency->commit();
+        scratch->release();
+        geometry->release();
+        descriptor->release();
+        pool->release();
+        return blas;
+    }
+
+    GpuAccelerationStructure* MetalDevice::CreateTLAS(unsigned maxInstances) {
+        if (!metal4) return GraphicsDevice::CreateTLAS(maxInstances);   // throws
+        auto* descriptor = MTL4::InstanceAccelerationStructureDescriptor::alloc()->init();
+        descriptor->setInstanceCount(maxInstances);
+        const auto sizes = device->accelerationStructureSizes(descriptor);
+        descriptor->release();
+
+        auto* tlas = Own<MetalAccelerationStructure>(accelerationStructures);
+        tlas->maxInstances = maxInstances;
+        tlas->handle  = device->newAccelerationStructure(sizes.accelerationStructureSize);
+        tlas->scratch = device->newBuffer(sizes.buildScratchBufferSize, MTL::ResourceStorageModePrivate);
+        if (!tlas->handle || !tlas->scratch) throw std::runtime_error("failed to allocate a TLAS");
+        MakeResident(tlas->handle);
+        MakeResident(tlas->scratch);
+        return tlas;
+    }
+
+    MetalAccelerationStructure::~MetalAccelerationStructure() {
+        if (handle) handle->release();
+        if (scratch) scratch->release();
     }
 
     void MetalDevice::Present() {
