@@ -544,7 +544,7 @@ namespace val_cg {
         rhi::GpuRenderTarget* bb = dev->GetBackbuffer();
         cmd->SetRenderTargets(&bb, 1, nullptr);
         cmd->SetViewport(0.f, 0.f, static_cast<float>(game->GetWidth()), static_cast<float>(game->GetHeight()));
-        const bool debug = view >= 1 && view <= 8;
+        const bool debug = view != 0 && (view < 9 || view > 11);
         cmd->SetPipeline(debug ? debugPipe : lightingPipe);
         if (debug)
         {
@@ -553,6 +553,7 @@ namespace val_cg {
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 2, staticColors);
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 3, staticRays);
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 4, staticLight);
+            cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 5, dragonState);
         }
         cmd->SetConstantBuffer(rhi::ShaderStage::Pixel, 0, paramsCB);
         cmd->SetTexture(rhi::ShaderStage::Pixel, 0, gbuffer.DiffuseSpec());

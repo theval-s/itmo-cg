@@ -1,4 +1,4 @@
-// Debug views 1 to 8 (VAL_GI_VIEW=n), drawn instead of the final image. 9 to 11 are in lighting.metal.
+// Debug views 1 to 8, 12 and 13 (VAL_GI_VIEW=n), drawn instead of the final image. 9 to 11 are in lighting.metal.
 #include "common.h"
 #include <metal_raytracing>
 using namespace raytracing;
@@ -76,6 +76,52 @@ static float3 Reference(float3 worldPos, float3 normal, uint2 px, constant GIPar
     return sum / COUNT;
 }
 
+// Does the dragon fill this voxel? dragonState also has all voxels around it, so its own ones have no neighbour outside.
+static bool IsDragon(int3 voxel, constant GIParams& p, const device uint* dragonState) {
+    for (int i = 0; i < 27; i++) {
+        const int3 v = voxel + int3(i % 3, i / 3 % 3, i / 9) - 1;
+        if (!InGrid(v, p) || (dragonState[VoxelIndex(uint3(v), p)] & ~LIT) != p.frame) return false;
+    }
+    return true;
+}
+
+// 12 and 13: the voxels themselves as cubes, found by walking through the grid from the camera.
+// 12: only their colours. 13: with the sun and the indirect light they store.
+static float3 CubeView(float3 dir, constant GIParams& p, const device uint* staticIndex, const device uint* voxelColors,
+                       const device uint* light, const device uint* dragonState,
+                       texture3d<float> staticIrradiance, texture3d<float> dynamicIrradiance) {
+    dir = select(dir, float3(1e-6f), abs(dir) < 1e-6f);
+    const float3 pos   = (p.cameraPos.xyz - p.grid.xyz) / p.grid.w;   // in voxels, like all distances here
+    const float3 perVoxel = abs(1 / dir);
+    const float3 enter = min(-pos / dir, (p.gridSize - pos) / dir), leave = max(-pos / dir, (p.gridSize - pos) / dir);
+    float t = max(0.f, max3(enter.x, enter.y, enter.z));
+    if (t >= min3(leave.x, leave.y, leave.z)) return p.skyColor.rgb;
+
+    const int3 step = int3(sign(dir));
+    int3   voxel = clamp(int3(floor(pos + dir * t)), 0, int(p.gridSize) - 1);
+    float3 next  = (float3(voxel) + float3(step > 0) - pos) / dir;   // distance to the next voxel on each axis
+    uint   axis  = enter.x >= enter.y && enter.x >= enter.z ? 0 : enter.y >= enter.z ? 1 : 2;
+    while (InGrid(voxel, p)) {
+        const uint index  = VoxelIndex(uint3(voxel), p);
+        const uint number = staticIndex[index];
+        const bool dragon = IsDragon(voxel, p, dragonState);
+        if (t > 0 && (dragon || number != EMPTY)) {   // t = 0: the camera is inside this voxel
+            const uint   face  = axis * 2 + (step[axis] > 0);
+            const float3 color = dragon ? p.dynamicColor.rgb : unpack_unorm10a2_to_float(voxelColors[number]).rgb;
+            if (p.debugView == 12) return color * (axis == 1 ? 1.f : axis == 0 ? 0.7f : 0.5f);   // so that the faces differ
+            const bool   lit = dragon ? (dragonState[index] & LIT) != 0 : light[number] != 0;
+            const uint3  at(voxel.x, voxel.y, voxel.z + face * p.gridSize);
+            const float3 indirect = dragon ? dynamicIrradiance.read(at).rgb : staticIrradiance.read(at).rgb;
+            return color * (lit * saturate(dot(FaceNormal(face), p.sunDir.xyz)) * p.sunColor.rgb + indirect);
+        }
+        axis = next.x < next.y && next.x < next.z ? 0 : next.y < next.z ? 1 : 2;
+        t = next[axis];
+        voxel[axis] += step[axis];
+        next[axis]  += perVoxel[axis];
+    }
+    return p.skyColor.rgb;
+}
+
 // VAL_GI_DUMP: irradiance of every pixel (the reference in view 8).
 // w = number of the voxel + 1 on the street, -(index in the grid + 1) on the dragon, 0 = sky.
 kernel void DumpIrradiance(constant GIParams& p [[buffer(0)]],
@@ -111,16 +157,24 @@ fragment float4 DebugPS(float4 pos [[position]],
                         const device uint* voxelColors [[buffer(10)]],
                         const device uint* rayCache    [[buffer(11)]],
                         const device uint* light       [[buffer(12)]],
+                        const device uint* dragonState [[buffer(13)]],
                         texture2d<float> diffuseTex [[texture(0)]],
                         texture2d<float> normalTex  [[texture(1)]],
                         depth2d<float>   depthTex   [[texture(2)]],
-                        texture2d<float> idTex      [[texture(6)]]) {
+                        texture2d<float> idTex      [[texture(6)]],
+                        texture3d<float> staticIrradiance  [[texture(7)]],
+                        texture3d<float> dynamicIrradiance [[texture(8)]]) {
     const uint2  px    = uint2(pos.xy);
     const float  depth = depthTex.read(px);
     const float3 cam   = p.cameraPos.xyz;
     const float3 worldPos = WorldPosition(pos.xy, depth, p);
     const float3 toPixel  = worldPos - cam;
 
+    if (p.debugView >= 12) {
+        const float3 color = CubeView(normalize(toPixel), p, staticIndex, voxelColors, light, dragonState,
+                                      staticIrradiance, dynamicIrradiance);
+        return float4(pow(p.debugView == 13 ? 1 - exp(-color) : color, 1 / 2.2f), 1);
+    }
     if (p.debugView >= 4) {
         if (depth == 1) return float4(0, 0, 0, 1);
         const float3 stored   = diffuseTex.read(px).rgb;
