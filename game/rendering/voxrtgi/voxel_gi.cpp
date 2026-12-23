@@ -5,15 +5,20 @@
 #include "components/3d/shadow_map_component.hpp"
 #include "game.hpp"
 #include "rendering/rendering_system.hpp"
+#include <algorithm>
 #include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
 
 namespace val_cg {
     using namespace val_cg::math;
 
     namespace {
-        constexpr char LIGHTING_SHADER[] = "./shaders/metal/voxrtgi/lighting.metal";
-        constexpr char DEBUG_SHADER[]    = "./shaders/metal/voxrtgi/debug.metal";
-        constexpr char NORMALS_SHADER[]  = "./shaders/metal/voxrtgi/triangle_normals.metal";
+        constexpr char LIGHTING_SHADER[]  = "./shaders/metal/voxrtgi/lighting.metal";
+        constexpr char DEBUG_SHADER[]     = "./shaders/metal/voxrtgi/debug.metal";
+        constexpr char NORMALS_SHADER[]   = "./shaders/metal/voxrtgi/triangle_normals.metal";
+        constexpr char VOXELIZE_SHADER[]  = "./shaders/metal/voxrtgi/voxelize.metal";
 
         constexpr unsigned MASK_STATIC = 1, MASK_DYNAMIC = 2;   // same in common.h
 
@@ -43,6 +48,108 @@ namespace val_cg {
         staticBLAS  = CreateBLAS(*scene);
         dynamicBLAS = CreateBLAS(*dynamicModel);
         tlas        = dev->CreateTLAS(2);
+
+        if (const char* v = std::getenv("VAL_GI_VOXELS")) gridSize = static_cast<unsigned>(std::atoi(v));
+        if (gridSize < 8 || gridSize > 128) throw std::runtime_error("VAL_GI_VOXELS must be 8 to 128");
+        dispatchCB = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(unsigned), /*dynamic*/true});
+        VoxelizeStatic();
+    }
+
+    rhi::GpuBuffer* VoxelGI::CreateGpuBuffer(size_t count, unsigned stride) {
+        rhi::BufferDesc bd;
+        bd.type            = rhi::BufferType::Structured;
+        bd.byteWidth       = count * stride;
+        bd.structureStride = stride;
+        bd.uav             = true;
+        bd.gpuOnly         = true;
+        return game->GetDevice()->CreateBuffer(bd);
+    }
+
+    void VoxelGI::VoxelizeStatic() {
+        constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* dev = game->GetDevice();
+        auto* cmd = game->GetCommandList();
+        const unsigned triangles = scene->IndexCount() / 3;
+
+        // A cube around the street with 0.5% margin on each side
+        const BoundingBox& box = scene->Bounds();
+        const float half = std::max({box.Extents.x, box.Extents.y, box.Extents.z}) * 1.01f;
+        voxelSize = 2.f * half / static_cast<float>(gridSize);
+        gridMin   = Vector3(box.Center) - Vector3(half);
+        UpdateParams();
+        cmd->SetConstantBuffer(CS, 0, paramsCB);
+        cmd->SetConstantBuffer(CS, 1, dispatchCB);
+        cmd->SetBufferSRV(CS, 0, scene->VertexBuffer());
+        cmd->SetBufferSRV(CS, 1, scene->IndexBuffer());
+
+        cmd->TimeMark("load");
+
+        // 1. Mark the voxels that contain geometry
+        const size_t cells = size_t(gridSize) * gridSize * gridSize;
+        rhi::GpuBuffer* occupied = CreateGpuBuffer(cells, sizeof(unsigned));
+        cmd->SetComputeShader(dev->CreateShader(VOXELIZE_SHADER, "MarkVoxels", CS));
+        cmd->SetComputeUAV(0, occupied);
+        cmd->DispatchThreads(triangles, 1, 1, 64, 1, 1);
+        cmd->TimeMark("mark voxels");
+
+        // 2. Number them, on the CPU: the order is the same in every run
+        rhi::BufferDesc rd;
+        rd.type      = rhi::BufferType::Structured;
+        rd.byteWidth = cells * sizeof(unsigned);
+        rd.readback  = true;
+        rhi::GpuBuffer* staging = dev->CreateBuffer(rd);
+        cmd->CopyBuffer(staging, occupied);
+        std::vector<unsigned> index(cells), voxels;
+        staging->Readback(index.data(), rd.byteWidth);
+        for (size_t i = 0; i < cells; i++)
+        {
+            if (!index[i]) { index[i] = 0xFFFFFFFF; continue; }
+            index[i] = static_cast<unsigned>(voxels.size());
+            voxels.push_back(static_cast<unsigned>(i % gridSize | (i / gridSize % gridSize) << 8 |
+                                                   (i / gridSize / gridSize) << 16));
+        }
+        voxelCount = static_cast<unsigned>(voxels.size());
+        std::cout << "[gi] " << gridSize << "^3 voxels of " << voxelSize << " units, " << voxelCount << " occupied\n";
+
+        rhi::BufferDesc bd;
+        bd.type            = rhi::BufferType::Structured;
+        bd.structureStride = sizeof(unsigned);
+        bd.byteWidth       = index.size() * sizeof(unsigned);
+        staticIndex  = dev->CreateBuffer(bd, index.data());
+        bd.byteWidth       = voxels.size() * sizeof(unsigned);
+        staticVoxels = dev->CreateBuffer(bd, voxels.data());
+
+        cmd->TimeMark("cpu");   // the GPU waits while the CPU numbers voxels and records the rest
+
+        // 3. Colour of each triangle, one dispatch per texture
+        rhi::GpuBuffer* triangleColors = CreateGpuBuffer(triangles, sizeof(unsigned));
+        cmd->SetComputeShader(dev->CreateShader(VOXELIZE_SHADER, "TriangleColors", CS));
+        cmd->SetSampler(CS, 0, dev->CreateSampler({}));
+        cmd->SetComputeUAV(0, triangleColors);
+        for (const auto& sub : scene->Submeshes())
+        {
+            const unsigned first = sub.firstIndex / 3;
+            dispatchCB->Update(&first, sizeof(first));
+            cmd->SetTexture(CS, 0, scene->ColorTexture(sub));
+            cmd->DispatchThreads(sub.indexCount / 3, 1, 1, 64, 1, 1);
+        }
+
+        // 4. Average them per voxel, weighted by area
+        rhi::GpuBuffer* sums = CreateGpuBuffer(voxelCount, sizeof(Float4));
+        cmd->SetComputeShader(dev->CreateShader(VOXELIZE_SHADER, "AddColors", CS));
+        cmd->SetBufferSRV(CS, 2, triangleColors);
+        cmd->SetBufferSRV(CS, 3, staticIndex);
+        cmd->SetComputeUAV(0, sums);
+        cmd->DispatchThreads(triangles, 1, 1, 64, 1, 1);
+
+        staticColors = CreateGpuBuffer(voxelCount, sizeof(unsigned));
+        cmd->SetComputeShader(dev->CreateShader(VOXELIZE_SHADER, "AverageColors", CS));
+        cmd->SetBufferSRV(CS, 0, sums);
+        cmd->SetComputeUAV(0, staticColors);
+        cmd->DispatchThreads(voxelCount, 1, 1, 64, 1, 1);
+        cmd->UnbindComputeUAVs(0, 1);
+        cmd->UnbindTextures(CS, 0, 4);
+        cmd->TimeMark("voxel colours");
     }
 
     rhi::GpuAccelerationStructure* VoxelGI::CreateBLAS(const LitMeshComponent& mesh) {
@@ -50,13 +157,7 @@ namespace val_cg {
         auto* cmd = game->GetCommandList();
         const unsigned triangles = mesh.IndexCount() / 3;
 
-        rhi::BufferDesc bd;
-        bd.type            = rhi::BufferType::Structured;
-        bd.byteWidth       = triangles * sizeof(unsigned);
-        bd.structureStride = sizeof(unsigned);
-        bd.uav             = true;
-        bd.gpuOnly         = true;
-        rhi::GpuBuffer* normals = dev->CreateBuffer(bd);
+        rhi::GpuBuffer* normals = CreateGpuBuffer(triangles, sizeof(unsigned));
 
         cmd->SetComputeShader(dev->CreateShader(NORMALS_SHADER, "TriangleNormals", rhi::ShaderStage::Compute));
         cmd->SetBufferSRV(rhi::ShaderStage::Compute, 0, mesh.VertexBuffer());
@@ -105,6 +206,9 @@ namespace val_cg {
         p.height        = static_cast<unsigned>(game->GetHeight());
         p.sceneId       = static_cast<unsigned>(scene->objectId);
         p.debugView     = view;
+        p.grid          = {gridMin.x, gridMin.y, gridMin.z, voxelSize};
+        p.gridSize      = gridSize;
+        p.voxelCount    = voxelCount;
         paramsCB->Update(&p, sizeof(p));
     }
 
@@ -121,7 +225,12 @@ namespace val_cg {
         cmd->SetRenderTargets(&bb, 1, nullptr);
         cmd->SetViewport(0.f, 0.f, static_cast<float>(game->GetWidth()), static_cast<float>(game->GetHeight()));
         cmd->SetPipeline(view == 0 ? lightingPipe : debugPipe);
-        cmd->SetAccelerationStructure(rhi::ShaderStage::Pixel, 0, tlas);
+        if (view != 0)
+        {
+            cmd->SetAccelerationStructure(rhi::ShaderStage::Pixel, 0, tlas);
+            cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 1, staticIndex);
+            cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 2, staticColors);
+        }
         cmd->SetConstantBuffer(rhi::ShaderStage::Pixel, 0, paramsCB);
         cmd->SetTexture(rhi::ShaderStage::Pixel, 0, gbuffer.DiffuseSpec());
         cmd->SetTexture(rhi::ShaderStage::Pixel, 1, gbuffer.Normal());

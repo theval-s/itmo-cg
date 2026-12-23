@@ -37,8 +37,13 @@ namespace val_cg {
             unsigned     height;
             unsigned     sceneId;
             unsigned     debugView;
+            math::Float4 grid;         // lowest corner, size of a voxel
+            unsigned     gridSize;
+            unsigned     voxelCount;
         };
         void UpdateParams();
+        rhi::GpuBuffer* CreateGpuBuffer(size_t count, unsigned stride);   // GPU-only, zeroed
+        void VoxelizeStatic();   // occupied voxels and their colours
         rhi::GpuAccelerationStructure* CreateBLAS(const LitMeshComponent& mesh);
         void BuildScene();   // TLAS with the dragon where it is now
 
@@ -54,5 +59,16 @@ namespace val_cg {
         rhi::GpuAccelerationStructure* staticBLAS  = nullptr;
         rhi::GpuAccelerationStructure* dynamicBLAS = nullptr;
         rhi::GpuAccelerationStructure* tlas        = nullptr;
+
+        // ---- Static voxels: a cube of gridSize^3, V of them occupied ----
+        unsigned      gridSize   = 128;   // VAL_GI_VOXELS
+        unsigned      voxelCount = 0;     // V
+        float         voxelSize  = 0.f;
+        math::Vector3 gridMin;
+
+        rhi::GpuBuffer* dispatchCB    = nullptr;   // one uint: first element of this dispatch
+        rhi::GpuBuffer* staticIndex   = nullptr;   // gridSize^3: number of the voxel, 0xFFFFFFFF = empty
+        rhi::GpuBuffer* staticVoxels  = nullptr;   // V: packed coordinates
+        rhi::GpuBuffer* staticColors  = nullptr;   // V: linear rgb10a2
     };
 }

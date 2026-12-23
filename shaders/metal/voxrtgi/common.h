@@ -16,6 +16,16 @@ struct GIParams {
     uint     height;
     uint     sceneId;         // object id of the static scene in the G-buffer
     uint     debugView;
+    float4   grid;            // xyz = lowest corner, w = size of a voxel
+    uint     gridSize;        // voxels per side
+    uint     voxelCount;      // occupied static voxels
+};
+
+// Both vertex formats are 32 bytes with the position first. normal and uv are only right for the street.
+struct Vertex {
+    packed_float3 position;
+    packed_float3 normal;
+    packed_float2 uv;
 };
 
 // World position of a pixel from its depth.
@@ -30,16 +40,26 @@ constant uint MASK_STATIC  = 1;
 constant uint MASK_DYNAMIC = 2;
 constant uint MASK_ALL     = 3;
 
-// Unit vector <-> 32 bits (octahedral mapping).
-inline uint PackNormal(float3 n) {
+// Unit vector <-> two numbers in -1..1 (octahedral mapping).
+inline float2 OctEncode(float3 n) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
     const float2 folded = (1 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0);
-    return pack_float_to_snorm2x16(n.z >= 0 ? n.xy : folded);
+    return n.z >= 0 ? n.xy : folded;
 }
 
-inline float3 UnpackNormal(uint packed) {
-    const float2 e = unpack_snorm2x16_to_float(packed);
+inline float3 OctDecode(float2 e) {
     float3 n = float3(e, 1 - abs(e.x) - abs(e.y));
     if (n.z < 0) n.xy = (1 - abs(n.yx)) * select(float2(-1), float2(1), n.xy >= 0);
     return normalize(n);
 }
+
+inline uint   PackNormal(float3 n)      { return pack_float_to_snorm2x16(OctEncode(n)); }
+inline float3 UnpackNormal(uint packed) { return OctDecode(unpack_snorm2x16_to_float(packed)); }
+
+// ---- Voxel grid ----
+constant uint EMPTY = 0xFFFFFFFF;   // staticIndex of a voxel without geometry
+
+inline int3 VoxelAt(float3 worldPos, constant GIParams& p) { return int3(floor((worldPos - p.grid.xyz) / p.grid.w)); }
+inline bool InGrid(int3 v, constant GIParams& p)           { return all(v >= 0) && all(v < int(p.gridSize)); }
+inline uint VoxelIndex(uint3 v, constant GIParams& p)      { return v.x + p.gridSize * (v.y + p.gridSize * v.z); }
+inline uint3 UnpackVoxel(uint packed)                      { return uint3(packed, packed >> 8, packed >> 16) & 0xFF; }
