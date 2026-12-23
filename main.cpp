@@ -13,6 +13,9 @@
 #include "components/3d/shadow_map_component.hpp"
 #include "components/3d/lights/spot_light_component.hpp"
 #include "components/3d/particle_system_component.hpp"
+#include "components/3d/moving_model_component.hpp"
+#include "components/3d/scene_component.hpp"
+#include "rendering/voxrtgi/voxel_gi.hpp"
 #include "game/game.hpp"
 #include "game/components/paddle_component.hpp"
 #include <random>
@@ -124,11 +127,38 @@ void GenerateKatamari(val_cg::Game* game, int lab) {
     }
 }
 
+// Thesis scene: the Bistro street with a moving dragon, lit by the sun and voxel ray-traced GI.
+void GenerateVoxRTGI(val_cg::Game* game) {
+    using namespace val_cg::math;
+
+    auto* sun = new val_cg::DirectionalLightComponent(game, {-0.53f, 0.63f, 0.56f}, {4.f, 3.7f, 3.2f});
+    game->AddLight(sun);
+    auto* shadows = new val_cg::ShadowMapComponent(game, sun);
+    shadows->SetRange(120.f, 200.f, 100.f);
+    game->SetShadowManager(shadows);
+
+    auto* scene = game->AddComponent(new val_cg::SceneComponent(game,
+        "./models/voxrtgi/bistro/exterior_scaled_3_tunnel_cover_cut.obj",
+        "./models/voxrtgi/bistro/Textures", "./models/voxrtgi/bistro.bin"));
+    auto* dragon = game->AddComponent(new val_cg::MovingModelComponent(game,
+        "./models/voxrtgi/dragon/dragon_uv_manual_add_2.obj",
+        Vector3{-12.5f, 0.75f, 9.6f}, Vector3{34.2f, 0.75f, 27.9f},
+        -0.2f * PI, 7.5f, 20.f, {0.9f, 0.08f, 0.06f}));
+
+    game->GetCamera()->SetClipPlanes(0.1f, 200.f, PI / 3.f);
+    game->GetCamera()->SetMoveSpeed(15.f);
+    game->GetCamera()->SetPosition({-23.6f, 10.f, -5.9f});
+    game->GetCamera()->LookTowards({5.f, 3.f, 15.f});
+
+    game->SetVoxelGI(new val_cg::VoxelGI(game, scene, dragon, sun));
+}
+
 // Lab selection: `./itmo_cg.exe <lab>` or env ITMO_LAB=<lab>; default is 8.
 //   1      triangle
 //   2      pong (3D paddles/ball)      2d  pong (2D, lab 2 first half)
 //   3      solar system
 //   4..8   Katamari (see GenerateKatamari)
+//   voxrtgi  Bistro with ray-traced GI (Metal 4 only)
 // Labs 1–6 run the forward path (no RenderingSystem); 7–8 run deferred.
 std::string SelectLab(int argc, char** argv) {
     if (argc > 1 && argv[1][0] != '\0') return argv[1];
@@ -142,8 +172,16 @@ int main(int argc, char** argv) {
     const std::string labStr = SelectLab(argc, argv);
     const bool pong3d = (labStr == "3d");
     const int  lab    = pong3d ? 2 : std::atoi(labStr.c_str());
+    if (labStr == "voxrtgi") {
+        setenv("VAL_METAL4", "1", 1);   // the GI only exists on the Metal 4 backend
+        auto* game = new val_cg::Game("VoxRTGI", 960, 540, /*deferred*/ true);
+        GenerateVoxRTGI(game);
+        game->Run();
+        delete game;
+        return 0;
+    }
     if (lab < 1 || lab > 8) {
-        std::cerr << "Unknown lab '" << labStr << "' (expected 1..8 or 3d)\n";
+        std::cerr << "Unknown lab '" << labStr << "' (expected 1..8, 3d or voxrtgi)\n";
         return 1;
     }
     std::cout << "Lab " << labStr << (lab >= 7 ? " (deferred)" : " (forward)") << "\n";

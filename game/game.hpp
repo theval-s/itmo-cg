@@ -15,6 +15,7 @@
 namespace val_cg {
     class ShadowMapComponent;  // forward declaration
     class RenderingSystem;     // forward declaration
+    class VoxelGI;             // forward declaration
 
     class GAMEFRAMEWORK_API Game {
     public:
@@ -78,6 +79,9 @@ namespace val_cg {
 
         RenderingSystem* GetRenderingSystem() const { return renderingSystem; }
 
+        // Replaces the per-light lighting pass with ray-traced GI. Game takes ownership.
+        void SetVoxelGI(VoxelGI* gi) { voxelGI = gi; }
+
         InputDevice* InputHandler() const;
 
     private:
@@ -102,5 +106,6 @@ namespace val_cg {
         mutable std::vector<LightComponent*> pendingLights;
         ShadowMapComponent* shadowManager = nullptr;
         RenderingSystem*    renderingSystem = nullptr;
+        VoxelGI*            voxelGI = nullptr;
     };
 } // val_cg

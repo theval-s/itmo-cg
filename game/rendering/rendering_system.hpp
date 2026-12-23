@@ -24,6 +24,7 @@ namespace val_cg {
         void Pick(int clickX, int clickY);
 
         void SetShadowManager(ShadowMapComponent* sm) { shadowManager = sm; }
+        const GBuffer& GetGBuffer() const { return gbuffer; }
 
     private:
         void UpdateLightingCB(const LightingCBData& data);

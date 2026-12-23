@@ -2,7 +2,9 @@ cmake_minimum_required(VERSION 3.30)
 project(itmo_cg)
 
 set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
+if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
 
 
 # Platform-agnostic sources: engine core, scene components, RHI interface,
@@ -19,10 +21,13 @@ add_executable(itmo_cg main.cpp
         game/components/3d/ball_3d_component.cpp
         game/utils/geometry_generator.cpp
         game/utils/image_loader.cpp
+        game/utils/dds_loader.cpp
         game/components/3d/model_component.cpp
         game/components/3d/katamari_player_component.cpp
         game/components/3d/textured_model_component.cpp
         game/components/3d/lit_model_component.cpp
+        game/components/3d/moving_model_component.cpp
+        game/components/3d/scene_component.cpp
         game/components/3d/shadow_map_component.cpp
         game/components/3d/lights/directional_light_component.cpp
         game/components/3d/lights/point_light_component.cpp
@@ -33,6 +38,7 @@ add_executable(itmo_cg main.cpp
         game/components/3d/particle_system_component.cpp
         game/rendering/gbuffer.cpp
         game/rendering/rendering_system.cpp
+        game/rendering/voxrtgi/voxel_gi.cpp
         external/Delegates.cpp
         external/InputDevice.cpp          # platform-neutral key/mouse state; fed by the Display
 )
@@ -71,19 +77,25 @@ elseif(APPLE)
                         "(xcodebuild -downloadComponent MetalToolchain)")
     else()
         message(STATUS "Compiling .metal shaders")
-        file(GLOB METAL_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/metal/*.metal)
+        file(GLOB METAL_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/metal/*.metal
+                                                  ${CMAKE_SOURCE_DIR}/shaders/metal/voxrtgi/*.metal)
         set(METAL_LIBS)
         foreach(src ${METAL_SOURCES})
             get_filename_component(name ${src} NAME_WE)
+            get_filename_component(dir ${src} DIRECTORY)
+            set(headers)
+            if(dir MATCHES "voxrtgi$")
+                set(headers ${dir}/common.h)
+            endif()
             set(air ${CMAKE_BINARY_DIR}/metal/${name}.air)
-            set(lib ${CMAKE_SOURCE_DIR}/shaders/metal/${name}.metallib)
+            set(lib ${dir}/${name}.metallib)
             add_custom_command(OUTPUT ${lib}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/metal
                     # Debug: keep the source in the lib so Xcode's GPU capture can show it.
                     COMMAND xcrun -sdk macosx metal $<$<CONFIG:Debug>:-gline-tables-only$<SEMICOLON>-frecord-sources>
                             -c ${src} -o ${air}
                     COMMAND xcrun -sdk macosx metallib ${air} -o ${lib}
-                    DEPENDS ${src}
+                    DEPENDS ${src} ${headers}
                     COMMENT "metal ${name}"
                     VERBATIM COMMAND_EXPAND_LISTS)
             list(APPEND METAL_LIBS ${lib})

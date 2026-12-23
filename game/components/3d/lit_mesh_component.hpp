@@ -24,6 +24,10 @@ class LitMeshComponent : virtual public MeshComponent {
 
         bool IsDeferred() const override { return true; }
 
+        rhi::GpuBuffer* VertexBuffer() const { return vb; }
+        rhi::GpuBuffer* IndexBuffer()  const { return ib; }
+        unsigned IndexCount() const { return static_cast<unsigned>(indices.size()); }
+
     protected:
         // Creates phongCB. Call once from Initialize().
         void InitLitBuffers();

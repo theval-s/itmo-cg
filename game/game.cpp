@@ -5,8 +5,10 @@
 #include "game.hpp"
 #include "components/3d/shadow_map_component.hpp"
 #include "rendering/rendering_system.hpp"
+#include "rendering/voxrtgi/voxel_gi.hpp"
 #include <iostream>
 #include <cstdio>
+#include <cstdlib>
 
 namespace val_cg {
     Game::Game(const char* applicationName, int clientWidth, int clientHeight, bool deferred)
@@ -24,6 +26,7 @@ namespace val_cg {
         delete inputDevice;
         delete camera;
         delete shadowManager;
+        delete voxelGI;
         if (renderingSystem) { renderingSystem->DestroyResources(); delete renderingSystem; }
         // `device` (unique_ptr) frees all GPU resources after the above are gone.
     }
@@ -52,7 +55,8 @@ namespace val_cg {
             // 4. Clear backbuffer then deferred lighting pass
             const float black[4] = {0.f, 0.f, 0.f, 1.f};
             cmd->ClearRenderTarget(dev->GetBackbuffer(), black);
-            renderingSystem->LightingPass();
+            if (voxelGI) voxelGI->Lighting();
+            else renderingSystem->LightingPass();
 
             // 4b. GPU picking — G-buffer is filled this frame, read it before the
             // forward pass rebinds the depth buffer as a render target.
@@ -90,6 +94,8 @@ namespace val_cg {
         PrevTime = std::chrono::steady_clock::now();
         TotalTime = 0;
         unsigned int fc = 0;
+        int framesLeft = -1;   // VAL_EXIT_FRAME=N quits after N frames
+        if (const char* env = std::getenv("VAL_EXIT_FRAME")) framesLeft = std::atoi(env);
 
         isExitRequested = false;
         while (!isExitRequested) {
@@ -114,6 +120,7 @@ namespace val_cg {
             Draw();
             GetDevice()->Present();
             fc++;
+            if (framesLeft > 0 && --framesLeft == 0) isExitRequested = true;
         }
         Exit();
     }
@@ -135,6 +142,7 @@ namespace val_cg {
             renderingSystem->Initialize();
             renderingSystem->SetShadowManager(shadowManager);
         }
+        if (voxelGI) voxelGI->Initialize();
     }
 
     void Game::Scored() {

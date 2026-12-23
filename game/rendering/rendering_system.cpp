@@ -4,6 +4,7 @@
 #include "components/3d/lit_mesh_component.hpp"
 #include "components/3d/katamari_player_component.hpp"
 #include "components/3d/shadow_map_component.hpp"
+#include "components/3d/scene_component.hpp"
 #include "components/3d/lights/spot_light_component.hpp"
 #include <iostream>
 
@@ -120,7 +121,7 @@ namespace val_cg {
         cmd->SetPipeline(gbufferPipe);
         for (auto* comp : game->Components) {
             auto* lit = dynamic_cast<LitMeshComponent*>(comp);
-            if (!lit || lit->IsTextured()) continue;
+            if (!lit || lit->IsTextured() || dynamic_cast<SceneComponent*>(comp)) continue;
             lit->DrawDeferred(cmd, gbufferCB);
         }
 
@@ -138,6 +139,11 @@ namespace val_cg {
             auto* terrain = dynamic_cast<TerrainComponent*>(comp);
             if (!terrain) continue;
             terrain->DrawDeferred(cmd, gbufferCB);
+        }
+
+        // Static scene (sets its own pipelines, one per material kind).
+        for (auto* comp : game->Components) {
+            if (auto* scene = dynamic_cast<SceneComponent*>(comp)) scene->DrawDeferred(cmd, gbufferCB);
         }
 
         // Unbind targets before the G-buffer textures are read in the lighting pass.
