@@ -189,12 +189,16 @@ namespace val_cg::rhi::metal {
         add(passTimes, "frame", static_cast<double>(ticks[names.size() - 1] - ticks[0]) * msPerTick);
         names.clear();
 
-        if (!printTimes || frameIndex == MAX_FRAMES_IN_FLIGHT) return;   // the first frame also contains loading
+        if (!printTimes) return;
+        auto print = [](const char* title, const std::vector<PassTime>& list, int frames) {
+            std::cout << title << std::fixed << std::setprecision(3);
+            for (const PassTime& t : list) std::cout << "  " << t.name << " " << t.ms / frames;
+            std::cout << std::defaultfloat << std::endl;
+        };
+        if (frameIndex == MAX_FRAMES_IN_FLIGHT) return print("[gpu ms, first frame with loading]", passTimes, 1);
         for (const PassTime& t : passTimes) add(timeSums, t.name, t.ms);
         if (++summedFrames < 60) return;
-        std::cout << "[gpu ms]" << std::fixed << std::setprecision(3);
-        for (const PassTime& t : timeSums) std::cout << "  " << t.name << " " << t.ms / summedFrames;
-        std::cout << std::defaultfloat << std::endl;
+        print("[gpu ms]", timeSums, summedFrames);
         timeSums.clear();
         summedFrames = 0;
     }

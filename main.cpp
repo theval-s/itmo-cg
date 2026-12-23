@@ -147,8 +147,11 @@ void GenerateVoxRTGI(val_cg::Game* game) {
 
     game->GetCamera()->SetClipPlanes(0.1f, 200.f, PI / 3.f);
     game->GetCamera()->SetMoveSpeed(15.f);
-    game->GetCamera()->SetPosition({-23.6f, 10.f, -5.9f});
-    game->GetCamera()->LookTowards({5.f, 3.f, 15.f});
+    Vector3 eye{-23.6f, 10.f, -5.9f}, target{5.f, 3.f, 15.f};
+    if (const char* c = std::getenv("VAL_CAMERA"))   // "x,y,z,targetX,targetY,targetZ"
+        std::sscanf(c, "%f,%f,%f,%f,%f,%f", &eye.x, &eye.y, &eye.z, &target.x, &target.y, &target.z);
+    game->GetCamera()->SetPosition(eye);
+    game->GetCamera()->LookTowards(target);
 
     game->SetVoxelGI(new val_cg::VoxelGI(game, scene, dragon, sun));
 }
