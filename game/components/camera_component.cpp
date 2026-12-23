@@ -7,6 +7,7 @@
 
 #include <iostream>
 #include <algorithm>
+#include <cmath>
 
 #include "game.hpp"
 
@@ -21,6 +22,17 @@ val_cg::CameraComponent::CameraComponent(Game *game): GameComponent(game) {
 
 void val_cg::CameraComponent::SetPosition(const Vector3 &position) {
     cameraPosition = position;
+}
+
+void val_cg::CameraComponent::SetClipPlanes(float nearZ, float farZ, float fovY) {
+    const float aspect = static_cast<float>(game->GetWidth()) / game->GetHeight();
+    projMatrix = Matrix::CreatePerspectiveFieldOfView(fovY, aspect, nearZ, farZ);
+}
+
+void val_cg::CameraComponent::LookTowards(const Vector3& target) {
+    Vector3 d = target - cameraPosition;
+    d.Normalize();
+    cameraRotation = Vector3(std::asin(d.y), std::atan2(-d.x, -d.z), 0.f);   // forward is -Z
 }
 
 void val_cg::CameraComponent::Initialize() {
@@ -59,7 +71,7 @@ void val_cg::CameraComponent::Update(float deltaTime) {
         return;
     }
 
-    constexpr float moveSpeed = 0.2f;
+    const float moveSpeed = moveSpeedPerSecond > 0.f ? moveSpeedPerSecond * deltaTime : 0.2f;
     if (input->IsKeyDown(Keys::W)) {
         //std::cout << "camera forward" << cameraPosition.x << " " <<  cameraPosition.y << " " << cameraPosition.z <<"\n";
         cameraPosition += rot.Forward() * moveSpeed;

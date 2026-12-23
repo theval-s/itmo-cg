@@ -20,6 +20,9 @@ namespace val_cg {
 
         void SetPosition(const math::Vector3& position);
         void Initialize() override;
+        void SetClipPlanes(float nearZ, float farZ, float fovY);
+        void SetMoveSpeed(float unitsPerSecond) { moveSpeedPerSecond = unitsPerSecond; }
+        void LookTowards(const math::Vector3& target);
         void SetOrbitTarget(const math::Vector3 *target, const float *radius, float distance);
 
         //void Draw() override;  //??? instead we just draw using camera view matrix
@@ -40,5 +43,6 @@ namespace val_cg {
         const math::Vector3* orbitTarget = nullptr;
         const float* orbitTargetRadius = nullptr;
         float orbitDistance = 5.f;
+        float moveSpeedPerSecond = 0.f;   // 0 = the labs' fixed step per frame
     };
 }//namespace val_cg

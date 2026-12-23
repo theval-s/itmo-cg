@@ -28,20 +28,7 @@ namespace val_cg {
         for (int i = 0; i < NUM_CASCADES; ++i)
             shadowDepth[i] = dev->CreateDepthTarget(dt, &shadowTex[i]);
 
-        // VS-only depth pipeline. Depth bias fights acne; clamp instead of clip.
-        rhi::PipelineDesc pd;
-        pd.vs = dev->CreateShader(SHADOW_DEPTH_SHADER_PATH, "VSMain", rhi::ShaderStage::Vertex);
-        pd.ps = nullptr;
-        pd.layout.attributes = { {"POSITION", 0, rhi::VertexFormat::Float4} };
-        pd.raster.cull                = rhi::CullMode::None;
-        pd.raster.depthClip           = false;
-        pd.raster.depthBias           = 5000;
-        pd.raster.slopeScaledDepthBias = 1.0f;
-        pd.depth.depthTest  = true;
-        pd.depth.depthWrite = true;
-        pd.depth.func       = rhi::CompareFunc::LessEqual;
-        pd.numColorTargets  = 0;   // depth-only
-        shadowPipeline = dev->CreatePipeline(pd);
+        shadowPipeline = dev->CreatePipeline(DepthPipelineDesc(dev));
 
         depthPassCB    = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(Matrix),       /*dynamic*/true});
         shadowParamsCB = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(ShadowCBData), /*dynamic*/true});
@@ -60,9 +47,26 @@ namespace val_cg {
         debugPipeline = dev->CreatePipeline(dbg);
     }
 
+    // Depth bias fights acne; clamp instead of clip.
+    rhi::PipelineDesc ShadowMapComponent::DepthPipelineDesc(rhi::GraphicsDevice* dev) {
+        rhi::PipelineDesc pd;
+        pd.vs = dev->CreateShader(SHADOW_DEPTH_SHADER_PATH, "VSMain", rhi::ShaderStage::Vertex);
+        pd.ps = nullptr;
+        pd.layout.attributes = { {"POSITION", 0, rhi::VertexFormat::Float4} };
+        pd.raster.cull                = rhi::CullMode::None;
+        pd.raster.depthClip           = false;
+        pd.raster.depthBias           = 5000;
+        pd.raster.slopeScaledDepthBias = 1.0f;
+        pd.depth.depthTest  = true;
+        pd.depth.depthWrite = true;
+        pd.depth.func       = rhi::CompareFunc::LessEqual;
+        pd.numColorTargets  = 0;   // depth-only
+        return pd;
+    }
+
     void ShadowMapComponent::ComputeCascadeSplits() {
         constexpr float camNear  = 0.1f;
-        constexpr float camFar   = SHADOW_FAR;
+        const float camFar       = shadowFar;
         constexpr float lambda   = 0.75f;
 
         for (int i = 1; i <= NUM_CASCADES; ++i) {
@@ -94,15 +98,12 @@ namespace val_cg {
         lightDir.Normalize();
         Vector3 up = (fabsf(lightDir.y) > 0.99f) ? Vector3{1,0,0} : Vector3{0,1,0};
 
-        // Pull the light eye back beyond the cascade so tall casters between the
-        // light and the slice still write into the depth map.
-        constexpr float CAM_FAR    = SHADOW_FAR;
-        constexpr float backExtend = 50.f;
-
+        // backExtend pulls the light eye back beyond the cascade so tall casters between
+        // the light and the slice still write into the depth map.
         float prevSplit = 0.001f;
         for (int c = 0; c < NUM_CASCADES; ++c) {
-            float nearFrac = prevSplit        / CAM_FAR;
-            float farFrac  = cascadeSplits[c] / CAM_FAR;
+            float nearFrac = prevSplit        / cameraFar;
+            float farFrac  = cascadeSplits[c] / cameraFar;
 
             Vector3 sub[8];
             for (int i = 0; i < 4; ++i) {
@@ -161,9 +162,9 @@ namespace val_cg {
             cmd->ClearDepth(shadowDepth[c], 1.f);
 
             // Opaque casters (meshes/terrain) — shared VS-only depth pipeline.
-            cmd->SetPipeline(shadowPipeline);
             for (auto* comp : game->Components) {
                 if (auto* lit = dynamic_cast<LitMeshComponent*>(comp)) {
+                    cmd->SetPipeline(shadowPipeline);   // a caster may have set its own
                     Matrix wlvp = (lit->GetWorldMatrix() * lightVP[c]).Transpose();
                     depthPassCB->Update(&wlvp, sizeof(Matrix));
                     cmd->SetConstantBuffer(rhi::ShaderStage::Vertex, 0, depthPassCB);

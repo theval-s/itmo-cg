@@ -12,9 +12,17 @@ namespace val_cg {
     public:
         static constexpr int  NUM_CASCADES    = CSM_NUM_CASCADES;
         static constexpr int  SHADOW_MAP_SIZE = 2048;
-        static constexpr float SHADOW_FAR     = 50.f;
 
         ShadowMapComponent(Game* game, DirectionalLightComponent* light);
+
+        // How far shadows reach from the camera, the camera's far plane, and how far behind
+        // a cascade casters are still caught. Call before Initialize.
+        void SetRange(float shadowFar, float cameraFar, float backExtend) {
+            this->shadowFar = shadowFar; this->cameraFar = cameraFar; this->backExtend = backExtend;
+        }
+
+        // VS-only depth pipeline with the shadow bias, for casters with their own vertex layout.
+        static rhi::PipelineDesc DepthPipelineDesc(rhi::GraphicsDevice* dev);
 
         void Initialize()             override;
         void Update(float)            override {}
@@ -46,6 +54,9 @@ namespace val_cg {
         void ComputeLightMatrices();
 
         DirectionalLightComponent* light;
+        float shadowFar  = 50.f;
+        float cameraFar  = 50.f;
+        float backExtend = 50.f;
 
         // Per-cascade depth targets (+ sampleable SRV views).
         rhi::GpuDepthTarget* shadowDepth[NUM_CASCADES] = {};
