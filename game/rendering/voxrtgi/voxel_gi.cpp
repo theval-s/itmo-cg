@@ -281,7 +281,6 @@ namespace val_cg {
         p.debugView     = view;
         p.grid          = {gridMin.x, gridMin.y, gridMin.z, voxelSize};
         p.gridSize      = gridSize;
-        p.voxelCount    = voxelCount;
         p.rayStart      = 0.5f * std::sqrt(3.f) * voxelSize;   // half a voxel diagonal (D19)
         p.rayLength     = std::sqrt(3.f) * voxelSize * static_cast<float>(gridSize);
         p.frame         = frame;

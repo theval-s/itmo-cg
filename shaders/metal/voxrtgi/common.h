@@ -18,7 +18,6 @@ struct GIParams {
     uint     debugView;
     float4   grid;            // xyz = lowest corner, w = size of a voxel
     uint     gridSize;        // voxels per side
-    uint     voxelCount;      // occupied static voxels
     float    rayStart;        // rays from a voxel skip everything nearer than this: half its diagonal (D19)
     float    rayLength;       // diagonal of the grid
     uint     frame;           // starts at 2, see TagVisible
@@ -26,7 +25,6 @@ struct GIParams {
     uint     giOff;           // constant ambient light instead
     uint     whiteTest;       // every correct ray returns 1, so all irradiance must be 1
     uint     skyLight;        // rays that hit nothing see the sky
-    uint     padding[3];
 };
 
 // Both vertex formats are 32 bytes with the position first. normal and uv are only right for the street.

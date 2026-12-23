@@ -44,7 +44,6 @@ namespace val_cg {
             unsigned     debugView;
             math::Float4 grid;         // lowest corner, size of a voxel
             unsigned     gridSize;
-            unsigned     voxelCount;
             float        rayStart;
             float        rayLength;
             unsigned     frame;
@@ -52,7 +51,6 @@ namespace val_cg {
             unsigned     giOff;
             unsigned     whiteTest;
             unsigned     skyLight;
-            unsigned     padding[3];
         };
         void UpdateParams();
         rhi::GpuBuffer* CreateGpuBuffer(size_t count, unsigned stride);   // GPU-only, zeroed
