@@ -16,6 +16,7 @@
 #include "components/3d/moving_model_component.hpp"
 #include "components/3d/scene_component.hpp"
 #include "rendering/voxrtgi/voxel_gi.hpp"
+#include "rendering/voxrtgi/benchmark.hpp"
 #include "game/game.hpp"
 #include "game/components/paddle_component.hpp"
 #include <random>
@@ -161,6 +162,7 @@ void GenerateVoxRTGI(val_cg::Game* game) {
     game->GetCamera()->LookTowards(target);
 
     game->SetVoxelGI(new val_cg::VoxelGI(game, scene, dragon, sun));
+    if (std::getenv("VAL_BENCH")) game->AddComponent(new val_cg::Benchmark(game));
 }
 
 // Lab selection: `./itmo_cg.exe <lab>` or env ITMO_LAB=<lab>; default is 8.
@@ -184,6 +186,7 @@ int main(int argc, char** argv) {
     const int  lab    = pong3d ? 2 : std::atoi(labStr.c_str());
     if (labStr == "voxrtgi") {
         setenv("VAL_METAL4", "1", 1);   // the GI only exists on the Metal 4 backend
+        val_cg::Benchmark::SetDefaults();
         auto* game = new val_cg::Game("VoxRTGI", 960, 540, /*deferred*/ true);
         GenerateVoxRTGI(game);
         game->Run();
