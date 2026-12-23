@@ -144,6 +144,11 @@ void GenerateVoxRTGI(val_cg::Game* game) {
         "./models/voxrtgi/dragon/dragon_uv_manual_add_2.obj",
         Vector3{-12.5f, 0.75f, 9.6f}, Vector3{34.2f, 0.75f, 27.9f},
         -0.2f * PI, 7.5f, 20.f, {0.9f, 0.08f, 0.06f}));
+    if (const char* t = std::getenv("VAL_DRAGON_TIME"))   // stands still where it would be after t seconds
+    {
+        dragon->time   = static_cast<float>(std::atof(t));
+        dragon->paused = true;
+    }
 
     game->GetCamera()->SetClipPlanes(0.1f, 200.f, PI / 3.f);
     game->GetCamera()->SetMoveSpeed(15.f);

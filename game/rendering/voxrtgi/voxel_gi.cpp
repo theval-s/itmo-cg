@@ -21,6 +21,7 @@ namespace val_cg {
         constexpr char NORMALS_SHADER[]    = "./shaders/metal/voxrtgi/triangle_normals.metal";
         constexpr char VOXELIZE_SHADER[]   = "./shaders/metal/voxrtgi/voxelize.metal";
         constexpr char PRECOMPUTE_SHADER[] = "./shaders/metal/voxrtgi/precompute.metal";
+        constexpr char LIT_SHADER[]        = "./shaders/metal/voxrtgi/lit.metal";
 
         constexpr unsigned MASK_STATIC = 1, MASK_DYNAMIC = 2;   // same in common.h
 
@@ -72,6 +73,7 @@ namespace val_cg {
         dispatchCB = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(unsigned), /*dynamic*/true});
         VoxelizeStatic();
         CacheStaticRays();
+        staticLight = CreateGpuBuffer(voxelCount, sizeof(unsigned));
     }
 
     rhi::GpuBuffer* VoxelGI::CreateGpuBuffer(size_t count, unsigned stride) {
@@ -274,14 +276,32 @@ namespace val_cg {
         paramsCB->Update(&p, sizeof(p));
     }
 
+    void VoxelGI::UpdateIrradiance() {
+        auto* cmd = game->GetCommandList();
+        UpdateParams();
+        BuildScene();
+        cmd->TimeMark("tlas");
+        cmd->SetConstantBuffer(rhi::ShaderStage::Compute, 0, paramsCB);
+        FindLitVoxels();
+        cmd->TimeMark("lit test");
+    }
+
+    void VoxelGI::FindLitVoxels() {
+        constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* cmd = game->GetCommandList();
+        cmd->SetComputeShader(game->GetDevice()->CreateShader(LIT_SHADER, "LitVoxels", CS));
+        cmd->SetAccelerationStructure(CS, 0, tlas);
+        cmd->SetBufferSRV(CS, 1, staticVoxels);
+        cmd->SetBufferSRV(CS, 2, staticColors);
+        cmd->SetComputeUAV(0, staticLight);
+        cmd->DispatchThreads(voxelCount, 1, 1, 64, 1, 1);
+    }
+
     void VoxelGI::Lighting() {
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
         const auto& gbuffer = game->GetRenderingSystem()->GetGBuffer();
         auto* shadows = game->GetShadowManager();
-        UpdateParams();
-        BuildScene();
-        cmd->TimeMark("tlas");
 
         rhi::GpuRenderTarget* bb = dev->GetBackbuffer();
         cmd->SetRenderTargets(&bb, 1, nullptr);
@@ -293,6 +313,7 @@ namespace val_cg {
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 1, staticIndex);
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 2, staticColors);
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 3, staticRays);
+            cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 4, staticLight);
         }
         cmd->SetConstantBuffer(rhi::ShaderStage::Pixel, 0, paramsCB);
         cmd->SetTexture(rhi::ShaderStage::Pixel, 0, gbuffer.DiffuseSpec());

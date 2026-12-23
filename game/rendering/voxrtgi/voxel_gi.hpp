@@ -16,6 +16,8 @@ namespace val_cg {
         VoxelGI(Game* game, SceneComponent* scene, LitModelComponent* dynamicModel, DirectionalLightComponent* sun);
 
         void Initialize();
+        // Every frame, after the G-buffer: light that arrives at the visible voxels.
+        void UpdateIrradiance();
         // Fullscreen pass: direct + indirect light, tonemapped into the backbuffer.
         void Lighting();
 
@@ -49,6 +51,7 @@ namespace val_cg {
         void CacheStaticRays();
         rhi::GpuAccelerationStructure* CreateBLAS(const LitMeshComponent& mesh);
         void BuildScene();   // TLAS with the dragon where it is now
+        void FindLitVoxels();
 
         Game*                      game;
         SceneComponent*            scene;
@@ -76,5 +79,8 @@ namespace val_cg {
         rhi::GpuBuffer* staticColors  = nullptr;   // V: linear rgb10a2
         rhi::GpuBuffer* rayDirections = nullptr;   // 6 * 128 float4, world space
         rhi::GpuBuffer* staticRays    = nullptr;   // V * 6 * 128: packed hits
+
+        // ---- Rewritten every frame ----
+        rhi::GpuBuffer* staticLight = nullptr;   // V: colour of the voxel if the sun reaches it, otherwise 0
     };
 }

@@ -23,12 +23,27 @@ static float3 VoxelView(float3 worldPos, float3 normal, float3 albedo, bool isSt
     return sum / RAYS;
 }
 
+// 7: lit voxels against the sun on the surface itself. Yellow = both lit, black = both dark, red = only the voxel,
+// green = only the surface. Grey = the surface faces away from the sun, so its shadow doesn't matter.
+static float3 LitView(float3 worldPos, float3 normal, constant GIParams& p, instance_acceleration_structure tlas,
+                      const device uint* staticIndex, const device uint* light) {
+    if (dot(normal, p.sunDir.xyz) <= 0) return 0.2f;
+    intersector<triangle_data, instancing> tracer;
+    tracer.assume_geometry_type(geometry_type::triangle);
+    tracer.accept_any_intersection(true);
+    const ray r(worldPos + normal * 0.02f, p.sunDir.xyz);
+    const bool surfaceLit = tracer.intersect(r, tlas, MASK_ALL).type == intersection_type::none;
+    const uint voxel = staticIndex[VoxelIndex(uint3(VoxelAt(worldPos, p)), p)];
+    return float3(light[voxel] != 0, surfaceLit, 0);
+}
+
 fragment float4 DebugPS(float4 pos [[position]],
                         constant GIParams& p [[buffer(0)]],
                         instance_acceleration_structure tlas [[buffer(8)]],
                         const device uint* staticIndex [[buffer(9)]],
                         const device uint* voxelColors [[buffer(10)]],
                         const device uint* rayCache    [[buffer(11)]],
+                        const device uint* light       [[buffer(12)]],
                         texture2d<float> diffuseTex [[texture(0)]],
                         texture2d<float> normalTex  [[texture(1)]],
                         depth2d<float>   depthTex   [[texture(2)]],
@@ -43,7 +58,9 @@ fragment float4 DebugPS(float4 pos [[position]],
         if (depth == 1) return float4(0, 0, 0, 1);
         const float3 stored   = diffuseTex.read(px).rgb;
         const bool   isStatic = uint(idTex.read(px).r) == p.sceneId;
-        return float4(VoxelView(worldPos, normalTex.read(px).xyz, isStatic ? stored * stored : stored, isStatic, p,
+        const float3 normal   = normalize(normalTex.read(px).xyz);
+        if (p.debugView == 7) return float4(isStatic ? LitView(worldPos, normal, p, tlas, staticIndex, light) : 0, 1);
+        return float4(VoxelView(worldPos, normal, isStatic ? stored * stored : stored, isStatic, p,
                                 staticIndex, voxelColors, rayCache), 1);
     }
 

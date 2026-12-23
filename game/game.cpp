@@ -57,7 +57,11 @@ namespace val_cg {
             // 4. Clear backbuffer then deferred lighting pass
             const float black[4] = {0.f, 0.f, 0.f, 1.f};
             cmd->ClearRenderTarget(dev->GetBackbuffer(), black);
-            if (voxelGI) voxelGI->Lighting();
+            if (voxelGI)
+            {
+                voxelGI->UpdateIrradiance();
+                voxelGI->Lighting();
+            }
             else renderingSystem->LightingPass();
             cmd->TimeMark("lighting");
 
@@ -106,7 +110,7 @@ namespace val_cg {
             if (!platform.Display().PumpEvents()) isExitRequested = true;
 
             auto curTime = std::chrono::steady_clock::now();
-            float deltaTime = std::chrono::duration_cast<std::chrono::milliseconds>(curTime - PrevTime).count() / 1000.f;
+            deltaTime = std::chrono::duration<float>(curTime - PrevTime).count();
             PrevTime = curTime;
             TotalTime += deltaTime;
 

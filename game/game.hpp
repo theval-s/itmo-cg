@@ -40,6 +40,7 @@ namespace val_cg {
         rhi::CommandList*    GetCommandList()  const { return platform.CommandList(); }
         int GetWidth()  const { return platform.Width(); }
         int GetHeight() const { return platform.Height(); }
+        float GetDeltaTime() const { return deltaTime; }   // seconds since the previous frame
         Display& GetDisplay() const { return platform.Display(); }
 
         void DestroyResources();
@@ -90,6 +91,7 @@ namespace val_cg {
 
     private:
         bool isExitRequested = false;
+        float deltaTime = 0.f;
         int score = 0;
         bool isCameraCreated = false;
         bool debugDraw = false;

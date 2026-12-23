@@ -11,13 +11,13 @@ namespace val_cg {
         void Initialize() override;
         void Update(float deltaTime) override;
 
-        bool paused = false;
+        bool  paused = false;
+        float time   = 0.f;   // seconds along the path
 
     private:
         math::Vector3 from, to;
         math::Float3  color;
         float yaw;
         float secondsPerPass;
-        float time = 0.f;
     };
 }
