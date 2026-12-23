@@ -104,15 +104,18 @@ namespace val_cg {
         unsigned int fc = 0;
         int framesLeft = -1;   // VAL_EXIT_FRAME=N quits after N frames
         if (const char* env = std::getenv("VAL_EXIT_FRAME")) framesLeft = std::atoi(env);
+        float fixedDelta = 0.f;   // VAL_FIXED_DT=seconds: every frame counts as this long, so all runs show the same
+        if (const char* env = std::getenv("VAL_FIXED_DT")) fixedDelta = static_cast<float>(std::atof(env));
 
         isExitRequested = false;
         while (!isExitRequested) {
             if (!platform.Display().PumpEvents()) isExitRequested = true;
 
             auto curTime = std::chrono::steady_clock::now();
-            deltaTime = std::chrono::duration<float>(curTime - PrevTime).count();
+            const float elapsed = std::chrono::duration<float>(curTime - PrevTime).count();
+            deltaTime = fixedDelta > 0.f ? fixedDelta : elapsed;
             PrevTime = curTime;
-            TotalTime += deltaTime;
+            TotalTime += elapsed;
 
             if (TotalTime >= 1.f) {
                 float fps = fc / TotalTime;

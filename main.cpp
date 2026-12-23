@@ -149,6 +149,8 @@ void GenerateVoxRTGI(val_cg::Game* game) {
         dragon->time   = static_cast<float>(std::atof(t));
         dragon->paused = true;
     }
+    if (const char* t = std::getenv("VAL_DRAGON_STOP"))   // moves from the start and stops after t seconds
+        dragon->stopTime = static_cast<float>(std::atof(t));
 
     game->GetCamera()->SetClipPlanes(0.1f, 200.f, PI / 3.f);
     game->GetCamera()->SetMoveSpeed(15.f);

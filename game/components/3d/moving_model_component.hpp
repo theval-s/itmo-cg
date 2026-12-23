@@ -1,5 +1,6 @@
 #pragma once
 #include "lit_model_component.hpp"
+#include <cmath>
 
 namespace val_cg {
     // A model that glides back and forth between two points: the dynamic object of the GI scene.
@@ -11,8 +12,9 @@ namespace val_cg {
         void Initialize() override;
         void Update(float deltaTime) override;
 
-        bool  paused = false;
-        float time   = 0.f;   // seconds along the path
+        bool  paused   = false;
+        float time     = 0.f;        // seconds along the path
+        float stopTime = INFINITY;   // stands still from then on
 
     private:
         math::Vector3 from, to;

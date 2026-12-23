@@ -17,7 +17,7 @@ namespace val_cg {
     }
 
     void MovingModelComponent::Update(float deltaTime) {
-        if (!paused) time += deltaTime;
+        if (!paused) time = std::fmin(time + deltaTime, stopTime);
         const float phase = std::fmod(time / secondsPerPass, 2.f);        // 0..2
         const float t     = phase < 1.f ? phase : 2.f - phase;            // there and back
         worldPos    = Vector3::Lerp(from, to, t * t * (3.f - 2.f * t));   // slow down at the ends
