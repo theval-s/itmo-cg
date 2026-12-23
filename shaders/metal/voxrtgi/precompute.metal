@@ -19,8 +19,6 @@ kernel void CacheRays(constant GIParams& p          [[buffer(0)]],
     const auto hit = tracer.intersect(r, tlas, MASK_STATIC);
 
     uint packed = NO_HIT;
-    if (hit.type == intersection_type::triangle) {
-        packed = PackHit(hit.distance, WorldNormal(hit.primitive_data, false, dir, p), p);
-    }
+    if (hit.type == intersection_type::triangle) packed = PackHit(hit.distance, StaticNormal(hit.primitive_data, dir), p);
     rays[voxel * 6 * RAYS + slot] = packed;
 }

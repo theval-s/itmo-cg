@@ -104,11 +104,14 @@ inline uint PackHit(float distance, float3 normal, constant GIParams& p) {
 inline float  HitDistance(uint hit, constant GIParams& p) { return float(hit >> 16) / 65534 * p.rayLength; }
 inline float3 HitNormal(uint hit)                         { return OctDecode(unpack_snorm4x8_to_float(hit).xy); }
 
-// Normal of a ray hit in world space, turned against the ray.
-inline float3 WorldNormal(const device void* primitiveData, bool isDynamic, float3 dir, constant GIParams& p) {
-    float3 n = UnpackNormal(*(const device uint*)primitiveData);
-    if (isDynamic) n = normalize((float4(n, 0) * p.dynamicWorld).xyz);
+// Normals of a ray hit in world space. The street can be seen from both sides, so its normal is turned against the ray.
+inline float3 StaticNormal(const device void* primitiveData, float3 dir) {
+    const float3 n = UnpackNormal(*(const device uint*)primitiveData);
     return dot(n, dir) > 0 ? -n : n;
+}
+// The dragon is closed: its normals always point out of the body.
+inline float3 DynamicNormal(const device void* primitiveData, constant GIParams& p) {
+    return normalize((float4(UnpackNormal(*(const device uint*)primitiveData), 0) * p.dynamicWorld).xyz);
 }
 
 // ---- Light arriving at the voxels ----

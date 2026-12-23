@@ -22,11 +22,12 @@ static float3 staticRadiance(float3 pos, float3 normal, constant GIParams& p,
     return rayRadiance(unpack_unorm10a2_to_float(staticLight[voxel]).rgb, normal, p);   // 0 if the sun doesn't reach it
 }
 
-static float3 dynamicRadiance(float3 pos, float3 normal, constant GIParams& p, const device uint* dynamicFrame) {
+static float3 dynamicRadiance(float3 pos, float3 dir, float3 normal, constant GIParams& p, const device uint* dynamicFrame) {
     const int3 coord = VoxelAt(pos, p);
     const uint state = InGrid(coord, p) ? dynamicFrame[VoxelIndex(uint3(coord), p)] : 0;
     if ((state & ~LIT) != p.frame) return 0;
-    return rayRadiance(state & LIT ? p.dynamicColor.rgb : 0, normal, p);
+    const bool fromInside = dot(dir, normal) > 0;   // the ray started in the body, where it is dark
+    return rayRadiance(state & LIT && !fromInside ? p.dynamicColor.rgb : 0, normal, p);
 }
 
 static float4 blended(float4 history, float3 light, bool fresh, constant GIParams& p) {
@@ -59,7 +60,7 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
         const float  end    = cached == NO_HIT ? p.rayLength : HitDistance(cached, p);
         const auto   hit    = tracer.intersect(ray(origin, dir, p.rayStart, end), tlas, MASK_DYNAMIC);
         if (hit.type != intersection_type::none)
-            sum += dynamicRadiance(origin + dir * hit.distance, WorldNormal(hit.primitive_data, true, dir, p), p, dynamicFrame);
+            sum += dynamicRadiance(origin + dir * hit.distance, dir, DynamicNormal(hit.primitive_data, p), p, dynamicFrame);
         else if (cached == NO_HIT) sum += missRadiance(dir, p);
         else sum += staticRadiance(origin + dir * end, HitNormal(cached), p, staticIndex, staticLight);
     }
@@ -90,10 +91,10 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
             sum += missRadiance(dir, p);
             continue;
         }
-        const bool   isDynamic = hit.instance_id == DYNAMIC_ID;
-        const float3 pos       = origin + dir * hit.distance;
-        const float3 normal    = WorldNormal(hit.primitive_data, isDynamic, dir, p);
-        sum += isDynamic ? dynamicRadiance(pos, normal, p, dynamicFrame) : staticRadiance(pos, normal, p, staticIndex, staticLight);
+        const float3 pos = origin + dir * hit.distance;
+        sum += hit.instance_id == DYNAMIC_ID
+                 ? dynamicRadiance(pos, dir, DynamicNormal(hit.primitive_data, p), p, dynamicFrame)
+                 : staticRadiance(pos, StaticNormal(hit.primitive_data, dir), p, staticIndex, staticLight);
     }
     history[slot] = blended(history[slot], sum / RAYS, list[id.y] & FRESH, p);
 }

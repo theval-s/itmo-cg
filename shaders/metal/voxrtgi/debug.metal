@@ -62,7 +62,7 @@ static float3 Reference(float3 worldPos, float3 normal, uint2 px, constant GIPar
             continue;
         }
         const bool   isDynamic = hit.instance_id == DYNAMIC_ID;
-        const float3 n   = WorldNormal(hit.primitive_data, isDynamic, dir, p);
+        const float3 n   = isDynamic ? DynamicNormal(hit.primitive_data, p) : StaticNormal(hit.primitive_data, dir);
         const float  sun = dot(n, p.sunDir.xyz);
         const float3 pos = r.origin + dir * hit.distance;
         if (sun <= 0 || any.intersect(ray(pos + n * 0.02f, p.sunDir.xyz), tlas, MASK_ALL).type != intersection_type::none) continue;
