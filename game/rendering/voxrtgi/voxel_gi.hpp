@@ -22,7 +22,10 @@ namespace val_cg {
         void Lighting();
 
         math::Float3 skyColor{0.45f, 0.6f, 0.9f};
-        unsigned view = 0;   // VAL_GI_VIEW: 0 = final image, others in debug.metal
+        unsigned view      = 0;       // VAL_GI_VIEW: 0 = final image, others in debug.metal
+        bool     enabled   = true;    // VAL_GI=0: constant ambient light
+        bool     whiteTest = false;   // VAL_GI_WHITE=1: every ray returns 1, so all irradiance must be 1
+        bool     skyLight  = false;   // VAL_GI_SKY=1: rays that hit nothing see the sky
 
     private:
         // Mirrors GIParams in shaders/metal/voxrtgi/common.h.
@@ -44,14 +47,24 @@ namespace val_cg {
             unsigned     voxelCount;
             float        rayStart;
             float        rayLength;
+            unsigned     frame;
+            float        blend;
+            unsigned     giOff;
+            unsigned     whiteTest;
+            unsigned     skyLight;
+            unsigned     padding[3];
         };
         void UpdateParams();
         rhi::GpuBuffer* CreateGpuBuffer(size_t count, unsigned stride);   // GPU-only, zeroed
+        rhi::GpuBuffer* CreateReadback(size_t bytes);
         void VoxelizeStatic();   // occupied voxels and their colours
         void CacheStaticRays();
         rhi::GpuAccelerationStructure* CreateBLAS(const LitMeshComponent& mesh);
         void BuildScene();   // TLAS with the dragon where it is now
+        void CreateIrradiance();   // everything below "rewritten every frame"
         void FindLitVoxels();
+        void TagVisibleVoxels();
+        void UpdateVoxels();   // new irradiance, blended into the history, then filtered
 
         Game*                      game;
         SceneComponent*            scene;
@@ -81,6 +94,12 @@ namespace val_cg {
         rhi::GpuBuffer* staticRays    = nullptr;   // V * 6 * 128: packed hits
 
         // ---- Rewritten every frame ----
-        rhi::GpuBuffer* staticLight = nullptr;   // V: colour of the voxel if the sun reaches it, otherwise 0
+        unsigned         frame            = 1;
+        rhi::GpuBuffer*  staticLight      = nullptr;   // V: colour of the voxel if the sun reaches it, otherwise 0
+        rhi::GpuBuffer*  lastFrame        = nullptr;   // V: frame of the voxel's last update
+        rhi::GpuBuffer*  updateList       = nullptr;   // voxels to update: number, highest bit = no history
+        rhi::GpuBuffer*  updateArgs       = nullptr;   // indirect dispatch: 6 faces x voxels in the list
+        rhi::GpuBuffer*  staticHistory    = nullptr;   // V * 6 float4: irradiance per face, a = 0 before the first update
+        rhi::GpuTexture* staticIrradiance = nullptr;   // filtered, N x N x 6N: the faces stacked in z, a = 0 in empty voxels
     };
 }

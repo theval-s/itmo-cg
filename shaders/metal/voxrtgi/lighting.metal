@@ -31,6 +31,7 @@ fragment float4 LightingPS(PixelIn in [[stage_in]],
                            depth2d<float>   depthTex   [[texture(2)]],
                            array<depth2d<float>, 3> shadowMaps [[texture(3)]],
                            texture2d<float> idTex      [[texture(6)]],
+                           texture3d<float> irradiance [[texture(7)]],
                            sampler shadowSampler [[sampler(0)]]) {
     const uint2 px = uint2(in.pos.xy);
     const float depth = depthTex.read(px);
@@ -45,7 +46,8 @@ fragment float4 LightingPS(PixelIn in [[stage_in]],
 
         const float  sun    = saturate(dot(N, p.sunDir.xyz)) * SunShadow(worldPos, p, shadowMaps, shadowSampler);
         const float3 direct = sun * p.sunColor.rgb;
-        const float3 indirect = 0.15f;
+        // The dragon has no irradiance of its own yet (step 5)
+        const float3 indirect = isStatic && !p.giOff ? Irradiance(worldPos, N, irradiance, p) : 0.15f;
         color = albedo * (direct + indirect);
     }
 

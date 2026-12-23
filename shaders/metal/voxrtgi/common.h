@@ -21,6 +21,12 @@ struct GIParams {
     uint     voxelCount;      // occupied static voxels
     float    rayStart;        // GI rays skip everything nearer than this
     float    rayLength;       // diagonal of the grid
+    uint     frame;           // starts at 2, see TagVisible
+    float    blend;           // share of the new value when it is blended into the history
+    uint     giOff;           // constant ambient light instead
+    uint     whiteTest;       // every ray returns 1, so all irradiance must be 1
+    uint     skyLight;        // rays that hit nothing see the sky
+    uint     padding[3];
 };
 
 // Both vertex formats are 32 bytes with the position first. normal and uv are only right for the street.
@@ -95,3 +101,21 @@ inline uint PackHit(float distance, float3 normal, constant GIParams& p) {
 
 inline float  HitDistance(uint hit, constant GIParams& p) { return float(hit >> 16) / 65534 * p.rayLength; }
 inline float3 HitNormal(uint hit)                         { return OctDecode(unpack_snorm4x8_to_float(hit).xy); }
+
+// ---- Light arriving at the voxels ----
+constant uint FRESH = 0x80000000;   // in the update list: the voxel has no value from the previous frame
+
+// Light arriving at a surface: the 3 faces its normal looks at, weighted with n^2 (adds up to 1).
+inline float3 Irradiance(float3 worldPos, float3 normal, texture3d<float> irradiance, constant GIParams& p) {
+    constexpr sampler linear(filter::linear);
+    const float  size = p.gridSize;
+    const float3 pos  = (worldPos - p.grid.xyz) / p.grid.w;
+    float3 sum = 0;
+    for (uint axis = 0; axis < 3; axis++) {
+        const uint   face = axis * 2 + (normal[axis] < 0);
+        const float  z    = clamp(pos.z, 0.5f, size - 0.5f) + face * size;   // stay inside the slab of this face
+        const float4 s    = irradiance.sample(linear, float3(pos.xy, z) / float3(size, size, size * 6));
+        if (s.a > 0) sum += normal[axis] * normal[axis] * s.rgb / s.a;   // a = 0 in empty voxels: leaves them out
+    }
+    return sum;
+}
