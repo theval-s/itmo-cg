@@ -5,6 +5,7 @@
 #include "metal_translate.hpp"
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <Foundation/Foundation.hpp>
@@ -18,6 +19,9 @@ namespace val_cg::rhi::metal {
                                          MetalRenderTarget* backbuffer)
         : device(device), queue(queue), residency(residency), layer(layer), backbuffer(backbuffer) {
         if (const char* f = std::getenv("VAL_CAPTURE_FRAME")) captureFrame = std::atoi(f);
+        screenshotPath = std::getenv("VAL_SCREENSHOT");
+        if (const char* f = std::getenv("VAL_SCREENSHOT_FRAME")) screenshotFrame = std::atoi(f);
+        if (screenshotPath) layer->setFramebufferOnly(false);   // the drawable must be copyable
 
         for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
         {
@@ -98,7 +102,36 @@ namespace val_cg::rhi::metal {
         capturing = false;
     }
 
-    // ---------------------------------------------------------------- lifecycle (yours)
+    void Metal4CommandList::SaveScreenshotIfRequested() {
+        if (!screenshotPath || frameIndex != screenshotFrame || !drawable) return;
+        auto* tex = drawable->texture();
+        const NS::UInteger w = tex->width(), h = tex->height();
+        auto* pixels = device->newBuffer(w * h * 4, MTL::ResourceStorageModeShared);
+        residency->addAllocation(pixels);
+        residency->commit();
+        EnsureComputeEncoder();
+        computeEncoder->copyFromTexture(tex, 0, 0, MTL::Origin::Make(0, 0, 0), MTL::Size::Make(w, h, 1),
+                                        pixels, 0, w * 4, w * h * 4);
+        SubmitAndWait();
+        BeginFrameIfNeeded();
+
+        // Uncompressed 32-bit TGA stores BGRA, same as the drawable.
+        unsigned char header[18] = {};
+        header[2]  = 2;
+        header[12] = w & 0xff; header[13] = (w >> 8) & 0xff;
+        header[14] = h & 0xff; header[15] = (h >> 8) & 0xff;
+        header[16] = 32;
+        header[17] = 0x28;   // 8 alpha bits, rows from the top
+        std::ofstream file(screenshotPath, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(header), sizeof(header));
+        file.write(static_cast<const char*>(pixels->contents()), static_cast<std::streamsize>(w * h * 4));
+        std::cout << "[screenshot] frame " << frameIndex << " -> " << screenshotPath << (file ? "\n" : " FAILED\n");
+        residency->removeAllocation(pixels);
+        residency->commit();
+        pixels->release();
+    }
+
+    // ---------------------------------------------------------------- lifecycle
 
     void Metal4CommandList::BeginFrameIfNeeded() {
         if (cmdBufOpen) return;
@@ -141,6 +174,7 @@ namespace val_cg::rhi::metal {
     void Metal4CommandList::EndFrame() {
         FlushPendingClears();
         BeginFrameIfNeeded();   // a frame with no draws still presents
+        SaveScreenshotIfRequested();
         Commit();
         slotDoneValue[slot] = eventValue;
         if (drawable)

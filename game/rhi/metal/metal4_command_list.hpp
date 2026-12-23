@@ -76,6 +76,11 @@ namespace val_cg::rhi::metal {
         int  captureFrame = -1;
         bool capturing    = false;
 
+        // VAL_SCREENSHOT=file.tga saves frame VAL_SCREENSHOT_FRAME (default 60).
+        void SaveScreenshotIfRequested();
+        const char* screenshotPath  = nullptr;
+        int         screenshotFrame = 60;
+
         // ---- Owned by the device ----
         MTL::Device*        device     = nullptr;
         MTL4::CommandQueue* queue      = nullptr;
