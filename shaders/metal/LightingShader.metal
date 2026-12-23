@@ -123,8 +123,8 @@ fragment float4 PSMain(
         float spec = pow(max(dot(V,R), 0.0f), shininess);
 
         //casc
-        float viewZ = (float4(worldPos, 1) * cb.V).z;
-        float shadow = GetShadowFactor(worldPos, viewZ, cb, shadowMap0, shadowMap1, shadowMap2, shadowSampler);
+        float viewDepth = -(float4(worldPos, 1) * cb.V).z; // view space looks down -Z
+        float shadow = GetShadowFactor(worldPos, viewDepth, cb, shadowMap0, shadowMap1, shadowMap2, shadowSampler);
         result = (diff * diffuse + spec*0.4) * cb.lightColor.rgb * shadow;
     }
     else if (cb.lightType == LIGHT_POINT) {

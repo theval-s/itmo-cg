@@ -55,14 +55,14 @@ PS_IN VSMain(uint id : SV_VertexID) {
 }
 
 // Shadow factor matching the cascade selection logic in PhongShader.hlsl.
-float GetShadowFactor(float3 worldPos, float viewZ) {
+float GetShadowFactor(float3 worldPos, float viewDepth) {
     [branch]
     if (!shadowsEnabled) return 1.0;
 
     static const float bias = 0.002;
     float4 ls; float2 uv; float d;
 
-    if (viewZ < cascadeSplits.x) {
+    if (viewDepth < cascadeSplits.x) {
         ls = mul(float4(worldPos, 1), lightViewProj0);
         uv = ls.xy / ls.w * float2(0.5, -0.5) + 0.5;
         d  = saturate(ls.z / ls.w - bias);
@@ -70,7 +70,7 @@ float GetShadowFactor(float3 worldPos, float viewZ) {
             return shadowMap0.SampleCmpLevelZero(shadowSampler, uv, d);
         return 1.0;
     }
-    if (viewZ < cascadeSplits.y) {
+    if (viewDepth < cascadeSplits.y) {
         ls = mul(float4(worldPos, 1), lightViewProj1);
         uv = ls.xy / ls.w * float2(0.5, -0.5) + 0.5;
         d  = saturate(ls.z / ls.w - bias);
@@ -115,9 +115,9 @@ float4 PSMain(PS_IN input) : SV_Target {
         float3 R = reflect(-L, N);
         float  diff = max(dot(N, L), 0.0);
         float  spec = pow(max(dot(V, R), 0.0), shininess);
-        // View-space Z for cascade selection.
-        float viewZ = mul(float4(worldPos, 1), viewMatrix).z;
-        float shadow = GetShadowFactor(worldPos, viewZ);
+        // Distance along the view direction (view space looks down -Z), picks the cascade.
+        float viewDepth = -mul(float4(worldPos, 1), viewMatrix).z;
+        float shadow = GetShadowFactor(worldPos, viewDepth);
         result = (diff * diffuse + spec * 0.4) * lightColor.rgb * shadow;
 
     } else if (lightType == LIGHT_POINT) {
