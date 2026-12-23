@@ -49,6 +49,9 @@ fragment float4 LightingPS(PixelIn in [[stage_in]],
         // The dragon has no irradiance of its own yet (step 5)
         const float3 indirect = isStatic && !p.giOff ? Irradiance(worldPos, N, irradiance, p) : 0.15f;
         color = albedo * (direct + indirect);
+        if (p.debugView == 9)  color = albedo * indirect;
+        if (p.debugView == 10) color = indirect;
+        if (p.debugView == 11) color = albedo * direct;
     }
 
     color = 1 - exp(-color);

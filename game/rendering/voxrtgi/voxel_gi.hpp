@@ -22,7 +22,7 @@ namespace val_cg {
         void Lighting();
 
         math::Float3 skyColor{0.45f, 0.6f, 0.9f};
-        unsigned view      = 0;       // VAL_GI_VIEW: 0 = final image, others in debug.metal
+        unsigned view      = 0;       // VAL_GI_VIEW: 0 = final image, 1-8 in debug.metal, 9-11 in lighting.metal
         bool     enabled   = true;    // VAL_GI=0: constant ambient light
         bool     whiteTest = false;   // VAL_GI_WHITE=1: every ray returns 1, so all irradiance must be 1
         bool     skyLight  = false;   // VAL_GI_SKY=1: rays that hit nothing see the sky
@@ -65,6 +65,7 @@ namespace val_cg {
         void FindLitVoxels();
         void TagVisibleVoxels();
         void UpdateVoxels();   // new irradiance, blended into the history, then filtered
+        void DumpIrradiance();   // VAL_GI_DUMP
 
         Game*                      game;
         SceneComponent*            scene;
@@ -101,5 +102,10 @@ namespace val_cg {
         rhi::GpuBuffer*  updateArgs       = nullptr;   // indirect dispatch: 6 faces x voxels in the list
         rhi::GpuBuffer*  staticHistory    = nullptr;   // V * 6 float4: irradiance per face, a = 0 before the first update
         rhi::GpuTexture* staticIrradiance = nullptr;   // filtered, N x N x 6N: the faces stacked in z, a = 0 in empty voxels
+
+        // ---- Only for VAL_GI_DUMP ----
+        rhi::GpuBuffer* dump        = nullptr;   // float4 per pixel
+        rhi::GpuBuffer* dumpStaging = nullptr;
+        rhi::GpuBuffer* argsStaging = nullptr;
     };
 }

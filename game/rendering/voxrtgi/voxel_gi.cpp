@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace val_cg {
@@ -303,6 +305,7 @@ namespace val_cg {
         TagVisibleVoxels();
         cmd->TimeMark("visible voxels");
         UpdateVoxels();
+        DumpIrradiance();
     }
 
     void VoxelGI::CreateIrradiance() {
@@ -380,6 +383,48 @@ namespace val_cg {
         cmd->TimeMark("filter");
     }
 
+    // VAL_GI_DUMP=name: irradiance of every pixel as float4 in name_<frame>.f32, from frame VAL_SCREENSHOT_FRAME on.
+    void VoxelGI::DumpIrradiance() {
+        static const char* name  = std::getenv("VAL_GI_DUMP");
+        static const char* start = std::getenv("VAL_SCREENSHOT_FRAME");
+        const unsigned index = frame - 2;   // counts from 0 like the screenshots
+        if (!name || index < static_cast<unsigned>(start ? std::atoi(start) : 60)) return;
+
+        constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* dev = game->GetDevice();
+        auto* cmd = game->GetCommandList();
+        const auto& gbuffer = game->GetRenderingSystem()->GetGBuffer();
+        const size_t pixels = size_t(game->GetWidth()) * game->GetHeight();
+        if (!dump)
+        {
+            dump        = CreateGpuBuffer(pixels, sizeof(Float4));
+            dumpStaging = CreateReadback(pixels * sizeof(Float4));
+            argsStaging = CreateReadback(6 * sizeof(unsigned));
+        }
+        cmd->SetComputeShader(dev->CreateShader(DEBUG_SHADER, "DumpIrradiance", CS));
+        cmd->SetAccelerationStructure(CS, 0, tlas);
+        cmd->SetBufferSRV(CS, 1, staticIndex);
+        cmd->SetBufferSRV(CS, 2, staticColors);
+        cmd->SetComputeUAV(0, dump);
+        cmd->SetTexture(CS, 1, gbuffer.Normal());
+        cmd->SetTexture(CS, 2, dev->GetDepthTexture());
+        cmd->SetTexture(CS, 6, gbuffer.ObjectId());
+        cmd->SetTexture(CS, 7, staticIrradiance);
+        cmd->DispatchThreads(game->GetWidth(), game->GetHeight(), 1, 8, 8, 1);
+        cmd->CopyBuffer(dumpStaging, dump);
+        cmd->CopyBuffer(argsStaging, updateArgs);
+        cmd->UnbindComputeUAVs(0, 1);
+        cmd->UnbindTextures(CS, 0, 8);
+
+        std::vector<Float4> data(pixels);
+        dumpStaging->Readback(data.data(), pixels * sizeof(Float4));
+        unsigned args[6];
+        argsStaging->Readback(args, sizeof(args));
+        std::cout << "[gi] frame " << index << ": " << args[1] << " voxels updated\n";
+        std::ofstream(std::string(name) + "_" + std::to_string(index) + ".f32", std::ios::binary)
+            .write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(pixels * sizeof(Float4)));
+    }
+
     void VoxelGI::Lighting() {
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
@@ -389,7 +434,7 @@ namespace val_cg {
         rhi::GpuRenderTarget* bb = dev->GetBackbuffer();
         cmd->SetRenderTargets(&bb, 1, nullptr);
         cmd->SetViewport(0.f, 0.f, static_cast<float>(game->GetWidth()), static_cast<float>(game->GetHeight()));
-        const bool debug = view >= 1 && view <= 7;
+        const bool debug = view >= 1 && view <= 8;
         cmd->SetPipeline(debug ? debugPipe : lightingPipe);
         if (debug)
         {

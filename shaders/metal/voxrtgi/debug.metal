@@ -1,4 +1,4 @@
-// Debug views (VAL_GI_VIEW=n), drawn instead of the final image.
+// Debug views 1 to 8 (VAL_GI_VIEW=n), drawn instead of the final image. 9 to 11 are in lighting.metal.
 #include "common.h"
 #include <metal_raytracing>
 using namespace raytracing;
@@ -37,6 +37,61 @@ static float3 LitView(float3 worldPos, float3 normal, constant GIParams& p, inst
     return float3(light[voxel] != 0, surfaceLit, 0);
 }
 
+// 8: what the irradiance should be: rays from the pixel itself and a shadow ray from each hit. Only the colour of the hit
+// comes from the voxels. Slow, only for comparison.
+static float3 Reference(float3 worldPos, float3 normal, uint2 px, constant GIParams& p, instance_acceleration_structure tlas,
+                        const device uint* staticIndex, const device uint* voxelColors) {
+    constexpr uint COUNT = 256;
+    const float3 t = normalize(abs(normal.x) > 0.5f ? cross(normal, float3(0, 1, 0)) : cross(normal, float3(1, 0, 0)));
+    const float3 b = cross(normal, t);
+    const float2 shift = fract(sin(float2(dot(float2(px), float2(12.9898f, 78.233f)), dot(float2(px), float2(39.346f, 11.135f)))) * 43758.5453f);
+    intersector<triangle_data, instancing> nearest, any;
+    nearest.assume_geometry_type(geometry_type::triangle);
+    any.assume_geometry_type(geometry_type::triangle);
+    any.accept_any_intersection(true);
+
+    float3 sum = 0;
+    for (uint i = 0; i < COUNT; i++) {
+        const float2 u = fract(shift + float(i) * float2(0.7548776662f, 0.5698402910f));   // R2 sequence
+        const float  angle = 2 * M_PI_F * u.y;
+        const float3 dir = sqrt(u.x) * (cos(angle) * t + sin(angle) * b) + sqrt(1 - u.x) * normal;
+        const ray r(worldPos + normal * 0.02f, dir);
+        const auto hit = nearest.intersect(r, tlas, MASK_STATIC);
+        if (hit.type == intersection_type::none) continue;
+        float3 n = UnpackNormal(*(const device uint*)hit.primitive_data);
+        if (dot(n, dir) > 0) n = -n;
+        const float sun = dot(n, p.sunDir.xyz);
+        const float3 pos = r.origin + dir * hit.distance;
+        if (sun <= 0 || any.intersect(ray(pos + n * 0.02f, p.sunDir.xyz), tlas, MASK_ALL).type != intersection_type::none) continue;
+        const uint voxel = staticIndex[VoxelIndex(uint3(VoxelAt(pos, p)), p)];
+        if (voxel != EMPTY) sum += unpack_unorm10a2_to_float(voxelColors[voxel]).rgb * p.sunColor.rgb * sun;
+    }
+    return sum / COUNT;
+}
+
+// VAL_GI_DUMP: irradiance of every pixel (the reference in view 8). w = number of the voxel + 1, 0 = no street.
+kernel void DumpIrradiance(constant GIParams& p [[buffer(0)]],
+                           instance_acceleration_structure tlas [[buffer(8)]],
+                           const device uint* staticIndex [[buffer(9)]],
+                           const device uint* voxelColors [[buffer(10)]],
+                           device float4*     result      [[buffer(16)]],
+                           texture2d<float> normalTex  [[texture(1)]],
+                           depth2d<float>   depthTex   [[texture(2)]],
+                           texture2d<float> idTex      [[texture(6)]],
+                           texture3d<float> irradiance [[texture(7)]],
+                           uint2 px [[thread_position_in_grid]]) {
+    const float depth = depthTex.read(px);
+    float4 e = 0;
+    if (depth < 1 && uint(idTex.read(px).r) == p.sceneId) {
+        const float3 worldPos = WorldPosition(float2(px) + 0.5f, depth, p);
+        const float3 normal   = normalize(normalTex.read(px).xyz);
+        e.rgb = p.debugView == 8 ? Reference(worldPos, normal, px, p, tlas, staticIndex, voxelColors)
+                                 : Irradiance(worldPos, normal, irradiance, p);
+        e.w = float(staticIndex[VoxelIndex(uint3(VoxelAt(worldPos, p)), p)]) + 1;
+    }
+    result[px.y * p.width + px.x] = e;
+}
+
 fragment float4 DebugPS(float4 pos [[position]],
                         constant GIParams& p [[buffer(0)]],
                         instance_acceleration_structure tlas [[buffer(8)]],
@@ -60,6 +115,8 @@ fragment float4 DebugPS(float4 pos [[position]],
         const bool   isStatic = uint(idTex.read(px).r) == p.sceneId;
         const float3 normal   = normalize(normalTex.read(px).xyz);
         if (p.debugView == 7) return float4(isStatic ? LitView(worldPos, normal, p, tlas, staticIndex, light) : 0, 1);
+        if (p.debugView == 8)
+            return float4(pow(1 - exp(-(isStatic ? Reference(worldPos, normal, px, p, tlas, staticIndex, voxelColors) : 0)), 1 / 2.2f), 1);
         return float4(VoxelView(worldPos, normal, isStatic ? stored * stored : stored, isStatic, p,
                                 staticIndex, voxelColors, rayCache), 1);
     }
