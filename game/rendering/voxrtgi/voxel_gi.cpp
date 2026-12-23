@@ -280,7 +280,7 @@ namespace val_cg {
         p.grid          = {gridMin.x, gridMin.y, gridMin.z, voxelSize};
         p.gridSize      = gridSize;
         p.voxelCount    = voxelCount;
-        p.rayStart      = std::sqrt(3.f) * voxelSize;   // one voxel diagonal; tune in step 4
+        p.rayStart      = 0.5f * std::sqrt(3.f) * voxelSize;   // half a voxel diagonal (D19)
         p.rayLength     = std::sqrt(3.f) * voxelSize * static_cast<float>(gridSize);
         p.frame         = frame;
         p.blend         = 1.f - std::pow(1.f - 0.03f, game->GetDeltaTime() * 60.f);   // 3% per frame at 60 fps (D9)

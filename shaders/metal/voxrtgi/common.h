@@ -19,7 +19,7 @@ struct GIParams {
     float4   grid;            // xyz = lowest corner, w = size of a voxel
     uint     gridSize;        // voxels per side
     uint     voxelCount;      // occupied static voxels
-    float    rayStart;        // GI rays skip everything nearer than this
+    float    rayStart;        // rays from a voxel skip everything nearer than this: half its diagonal (D19)
     float    rayLength;       // diagonal of the grid
     uint     frame;           // starts at 2, see TagVisible
     float    blend;           // share of the new value when it is blended into the history
