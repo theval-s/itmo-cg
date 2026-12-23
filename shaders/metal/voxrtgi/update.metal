@@ -20,9 +20,9 @@ static float3 staticRadiance(float3 pos, float3 normal, constant GIParams& p,
     return rayRadiance(unpack_unorm10a2_to_float(staticLight[voxel]).rgb, normal, p);   // 0 if the sun doesn't reach it
 }
 
-static float3 dynamicRadiance(float3 pos, float3 dir, float3 normal, constant GIParams& p, const device uint* dynamicFrame) {
+static float3 dynamicRadiance(float3 pos, float3 dir, float3 normal, constant GIParams& p, const device uint* dragonState) {
     const int3 coord = VoxelAt(pos, p);
-    const uint state = InGrid(coord, p) ? dynamicFrame[VoxelIndex(uint3(coord), p)] : 0;
+    const uint state = InGrid(coord, p) ? dragonState[VoxelIndex(uint3(coord), p)] : 0;
     if ((state & ~LIT) != p.frame) return 0;
     const bool fromInside = dot(dir, normal) > 0;   // the ray started in the body, where it is dark
     return rayRadiance(state & LIT && !fromInside ? p.dynamicColor.rgb : 0, normal, p);
@@ -52,7 +52,7 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
                          const device uint*   rays         [[buffer(12)]],
                          const device uint*   staticIndex  [[buffer(13)]],
                          const device uint*   staticLight  [[buffer(14)]],
-                         const device uint*   dynamicFrame [[buffer(15)]],
+                         const device uint*   dragonState  [[buffer(15)]],
                          device float4*       history      [[buffer(16)]],
                          uint3 id        [[thread_position_in_grid]],
                          uint3 group     [[threads_per_threadgroup]],
@@ -71,7 +71,7 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
 
     float3 light;
     if (hit.type != intersection_type::none)
-        light = dynamicRadiance(origin + dir * hit.distance, dir, DynamicNormal(hit.primitive_data, p), p, dynamicFrame);
+        light = dynamicRadiance(origin + dir * hit.distance, dir, DynamicNormal(hit.primitive_data, p), p, dragonState);
     else if (cached == NO_HIT) light = missRadiance(dir, p);
     else light = staticRadiance(origin + dir * end, HitNormal(cached), p, staticIndex, staticLight);
 
@@ -87,7 +87,7 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
                           const device float4* directions   [[buffer(11)]],
                           const device uint*   staticIndex  [[buffer(13)]],
                           const device uint*   staticLight  [[buffer(14)]],
-                          const device uint*   dynamicFrame [[buffer(15)]],
+                          const device uint*   dragonState  [[buffer(15)]],
                           device float4*       history      [[buffer(16)]],
                           uint3 id        [[thread_position_in_grid]],
                           uint3 group     [[threads_per_threadgroup]],
@@ -105,7 +105,7 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
 
     float3 light;
     if (hit.type == intersection_type::none) light = missRadiance(dir, p);
-    else if (hit.instance_id == DYNAMIC_ID) light = dynamicRadiance(pos, dir, DynamicNormal(hit.primitive_data, p), p, dynamicFrame);
+    else if (hit.instance_id == DYNAMIC_ID) light = dynamicRadiance(pos, dir, DynamicNormal(hit.primitive_data, p), p, dragonState);
     else light = staticRadiance(pos, StaticNormal(hit.primitive_data, dir), p, staticIndex, staticLight);
 
     threadgroup float3 sums[RAYS / 4];   // one per SIMD group, which has at least 4 threads
@@ -134,7 +134,7 @@ kernel void FilterVoxels(constant GIParams& p           [[buffer(0)]],
                 if (!InGrid(coord, p)) continue;
                 const uint index = VoxelIndex(uint3(coord), p);
                 const uint voxel = isDynamic ? index : staticIndex[index];
-                if (voxel == EMPTY || (lastFrame[voxel] & ~LIT) != p.frame) continue;
+                if (voxel == EMPTY || lastFrame[voxel] != p.frame) continue;
                 for (uint face = 0; face < 6; face++)
                     sums[face] += history[voxel * 6 + face] * float(8 >> (abs(x) + abs(y) + abs(z)));
             }

@@ -44,12 +44,12 @@ kernel void LitStatic(constant GIParams& p         [[buffer(0)]],
     light[id] = lit ? colors[id] : 0;   // a lit voxel is never 0, its alpha is 1
 }
 
-// The voxels in the dragon's list.
+// All voxels near the dragon, also those that no pixel shows: rays can hit them.
 kernel void LitDynamic(constant GIParams& p         [[buffer(0)]],
                        instance_acceleration_structure tlas [[buffer(8)]],
                        const device uint* list      [[buffer(9)]],
-                       device uint*       lastFrame [[buffer(16)]],
+                       device uint*       state     [[buffer(16)]],   // dragonState
                        uint id [[thread_position_in_grid]]) {
-    const uint voxel = list[id] & ~FRESH;
-    lastFrame[voxel] = p.frame | (IsLit(BlockedPoints(VoxelFromIndex(voxel, p), 0, MASK_ALL, p, tlas)) ? LIT : 0);
+    const uint voxel = list[id];
+    state[voxel] = p.frame | (IsLit(BlockedPoints(VoxelFromIndex(voxel, p), 0, MASK_ALL, p, tlas)) ? LIT : 0);
 }

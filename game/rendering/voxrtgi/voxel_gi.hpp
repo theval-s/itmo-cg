@@ -65,8 +65,7 @@ namespace val_cg {
         rhi::GpuAccelerationStructure* CreateBLAS(const LitMeshComponent& mesh);
         void BuildScene();   // TLAS with the dragon where it is now
         void CreateIrradiance();   // everything below "Rewritten every frame"
-        void ResetList(rhi::GpuBuffer* args);
-        void VoxelizeDynamic();   // the dragon and the voxels around it
+        void VoxelizeDynamic();   // lists the voxels in and around the dragon
         void FindLitVoxels();
         void TagVisibleVoxels();
         void UpdateVoxels();   // new irradiance, blended into the history
@@ -106,18 +105,23 @@ namespace val_cg {
         // ---- Rewritten every frame ----
         // The voxels of the street have a number (V of them), those of the dragon use their index in the grid (gridSize^3).
         struct VoxelSet {
-            rhi::GpuBuffer*  lastFrame  = nullptr;   // per voxel: frame of its last update; dragon: highest bit = the sun reaches it
-            rhi::GpuBuffer*  list       = nullptr;   // voxels to update, highest bit = no history
+            rhi::GpuBuffer*  lastFrame  = nullptr;   // per voxel: frame of its last update
+            rhi::GpuBuffer*  list       = nullptr;   // voxels to update: those that visible pixels read (dragon: and their neighbours). Highest bit = no history
             rhi::GpuBuffer*  freshList  = nullptr;   // those of them without history
-            rhi::GpuBuffer*  args       = nullptr;   // 18 uints: three indirect dispatches, see ResetList
+            unsigned         args       = 0;         // where its indirect arguments start in listArgs, in bytes
             rhi::GpuBuffer*  history    = nullptr;   // 6 float4 per voxel: irradiance per face, a = 0 before the first update
             rhi::GpuTexture* irradiance = nullptr;   // filtered, N x N x 6N: the faces stacked in z, a = 0 in empty voxels
         };
         VoxelSet        statics, dynamics;
+        rhi::GpuBuffer* listArgs    = nullptr;   // 3 x 18 uints: indirect arguments of statics, dynamics and dragonList, see ResetLists
         unsigned        frame       = 1;
         rhi::GpuBuffer* staticLight = nullptr;   // V: colour of the voxel if the sun reaches it, otherwise 0
         rhi::GpuBuffer* sunBlocked  = nullptr;   // V: bit per point of the lit test that the street hides from the sun
         math::Float4    cachedSun{};             // direction sunBlocked belongs to
+        // All voxels in and around the dragon, visible or not, because rays hit them too.
+        rhi::GpuBuffer* dragonState = nullptr;   // gridSize^3: frame in which the voxel was last listed, highest bit = the sun reaches it
+        rhi::GpuBuffer* dragonList  = nullptr;
+        rhi::GpuBuffer* dragonSeen  = nullptr;   // gridSize^3: frame in which a pixel of the dragon last read the voxel
 
         // ---- Only for VAL_GI_DUMP and VAL_GI_COUNTS ----
         rhi::GpuBuffer* dump        = nullptr;   // float4 per pixel

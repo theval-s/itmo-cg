@@ -27,8 +27,10 @@ namespace val_cg {
         constexpr char TAG_SHADER[]        = "./shaders/metal/voxrtgi/tag.metal";
         constexpr char UPDATE_SHADER[]     = "./shaders/metal/voxrtgi/update.metal";
 
-        // VoxelSet::args, see ResetList in tag.metal: 0 = one thread per ray, VOXEL_ARGS = one per voxel, FRESH_ARGS = all rays of the fresh ones
-        constexpr unsigned ARGS = 18, VOXEL_ARGS = 6 * sizeof(unsigned), FRESH_ARGS = 12 * sizeof(unsigned);
+        // Indirect arguments in listArgs, see ResetLists in tag.metal. Uints per list, and where those of the dragon start.
+        constexpr unsigned LIST_ARGS = 18, DYNAMIC_ARGS = 18, NEAR_ARGS = 36;   // same in common.h
+        // Bytes from the start of a list: 0 = one thread per ray, then one per voxel, then all rays of the fresh ones
+        constexpr unsigned VOXEL_ARGS = 6 * sizeof(unsigned), FRESH_ARGS = 12 * sizeof(unsigned);
 
         constexpr unsigned MASK_STATIC = 1, MASK_DYNAMIC = 2;   // same in common.h
 
@@ -328,6 +330,12 @@ namespace val_cg {
         auto* cmd = game->GetCommandList();
         staticLight = CreateGpuBuffer(voxelCount, sizeof(unsigned));
         sunBlocked  = CreateGpuBuffer(voxelCount, sizeof(unsigned));
+        const size_t cells = size_t(gridSize) * gridSize * gridSize;
+        dragonState = CreateGpuBuffer(cells, sizeof(unsigned));
+        dragonList  = CreateGpuBuffer(cells, sizeof(unsigned));
+        dragonSeen  = CreateGpuBuffer(cells, sizeof(unsigned));
+        listArgs    = CreateGpuBuffer(3 * LIST_ARGS, sizeof(unsigned));
+        dynamics.args = DYNAMIC_ARGS * sizeof(unsigned);
 
         rhi::TextureDesc td;
         td.width  = td.height = static_cast<int>(gridSize);
@@ -337,11 +345,10 @@ namespace val_cg {
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "ClearIrradiance", CS));
         for (VoxelSet* set : {&statics, &dynamics})
         {
-            const size_t count = set == &statics ? voxelCount : size_t(gridSize) * gridSize * gridSize;
+            const size_t count = set == &statics ? voxelCount : cells;
             set->lastFrame  = CreateGpuBuffer(count, sizeof(unsigned));
             set->list       = CreateGpuBuffer(count, sizeof(unsigned));
             set->freshList  = CreateGpuBuffer(count, sizeof(unsigned));
-            set->args       = CreateGpuBuffer(ARGS, sizeof(unsigned));
             set->history    = CreateGpuBuffer(count * FACES, sizeof(Float4));
             set->irradiance = dev->CreateTexture(td);
             cmd->SetTexture(CS, 0, set->irradiance);
@@ -349,26 +356,22 @@ namespace val_cg {
         }
     }
 
-    void VoxelGI::ResetList(rhi::GpuBuffer* args) {
-        auto* cmd = game->GetCommandList();
-        cmd->SetComputeShader(game->GetDevice()->CreateShader(TAG_SHADER, "ResetList", rhi::ShaderStage::Compute));
-        cmd->SetComputeUAV(0, args);
-        cmd->DispatchThreads(1, 1, 1, 1, 1, 1);
-    }
-
     void VoxelGI::VoxelizeDynamic() {
         constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
-        ResetList(dynamics.args);
-        cmd->SetComputeShader(game->GetDevice()->CreateShader(VOXELIZE_SHADER, "VoxelizeDynamic", CS));
+        cmd->SetComputeShader(dev->CreateShader(TAG_SHADER, "ResetLists", CS));
+        cmd->SetComputeUAV(0, listArgs);
+        cmd->DispatchThreads(3 * LIST_ARGS, 1, 1, 3 * LIST_ARGS, 1, 1);
+
+        cmd->SetComputeShader(dev->CreateShader(VOXELIZE_SHADER, "VoxelizeDynamic", CS));
         cmd->SetBufferSRV(CS, 0, dynamicModel->VertexBuffer());
         cmd->SetBufferSRV(CS, 1, dynamicModel->IndexBuffer());
-        cmd->SetComputeUAV(0, dynamics.lastFrame);
-        cmd->SetComputeUAV(1, dynamics.list);
-        cmd->SetComputeUAV(2, dynamics.args);
-        cmd->SetComputeUAV(3, dynamics.freshList);
+        cmd->SetComputeUAV(0, dragonState);
+        cmd->SetComputeUAV(1, dragonList);
+        cmd->SetComputeUAV(2, listArgs);
         cmd->DispatchThreads(dynamicModel->IndexCount() / 3, 1, 1, 64, 1, 1);
-        cmd->UnbindComputeUAVs(0, 4);
+        cmd->UnbindComputeUAVs(0, 3);
     }
 
     void VoxelGI::FindLitVoxels() {
@@ -393,35 +396,43 @@ namespace val_cg {
         cmd->DispatchThreads(voxelCount, 1, 1, 64, 1, 1);
 
         cmd->SetComputeShader(dev->CreateShader(LIT_SHADER, "LitDynamic", CS));
-        cmd->SetBufferSRV(CS, 1, dynamics.list);
-        cmd->SetComputeUAV(0, dynamics.lastFrame);
-        cmd->DispatchThreadsIndirect(dynamics.args, VOXEL_ARGS);
+        cmd->SetBufferSRV(CS, 1, dragonList);
+        cmd->SetComputeUAV(0, dragonState);
+        cmd->DispatchThreadsIndirect(listArgs, NEAR_ARGS * sizeof(unsigned) + VOXEL_ARGS);
     }
 
     void VoxelGI::TagVisibleVoxels() {
         constexpr auto CS = rhi::ShaderStage::Compute;
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
-        ResetList(statics.args);
         cmd->SetComputeShader(dev->CreateShader(TAG_SHADER, "TagVisible", CS));
         cmd->SetBufferSRV(CS, 0, staticIndex);
-        cmd->SetComputeUAV(0, statics.lastFrame);
-        cmd->SetComputeUAV(1, statics.list);
-        cmd->SetComputeUAV(2, statics.args);
-        cmd->SetComputeUAV(3, statics.freshList);
         cmd->SetTexture(CS, 0, dev->GetDepthTexture());
         cmd->SetTexture(CS, 1, game->GetRenderingSystem()->GetGBuffer().ObjectId());
+        cmd->SetComputeUAV(0, listArgs);
+        cmd->SetComputeUAV(1, statics.lastFrame);
+        cmd->SetComputeUAV(2, statics.list);
+        cmd->SetComputeUAV(3, statics.freshList);
+        cmd->SetComputeUAV(4, dragonSeen);
         cmd->DispatchThreads(game->GetWidth(), game->GetHeight(), 1, 8, 8, 1);
-        cmd->UnbindComputeUAVs(0, 4);
+
+        cmd->SetComputeShader(dev->CreateShader(TAG_SHADER, "TagDragon", CS));
+        cmd->SetBufferSRV(CS, 0, dragonList);
+        cmd->SetBufferSRV(CS, 1, dragonSeen);
+        cmd->SetComputeUAV(1, dynamics.lastFrame);
+        cmd->SetComputeUAV(2, dynamics.list);
+        cmd->SetComputeUAV(3, dynamics.freshList);
+        cmd->DispatchThreadsIndirect(listArgs, NEAR_ARGS * sizeof(unsigned) + VOXEL_ARGS);
+        cmd->UnbindComputeUAVs(0, 5);
     }
 
     void VoxelGI::CastRays(const VoxelSet& set) {
         auto* cmd = game->GetCommandList();
         cmd->SetBufferSRV(rhi::ShaderStage::Compute, 1, set.list);
-        cmd->DispatchThreadsIndirect(set.args);
+        cmd->DispatchThreadsIndirect(listArgs, set.args);
         if (raysPerFrame == RAYS) return;
         cmd->SetBufferSRV(rhi::ShaderStage::Compute, 1, set.freshList);   // once more with all rays, overwrites them
-        cmd->DispatchThreadsIndirect(set.args, FRESH_ARGS);
+        cmd->DispatchThreadsIndirect(listArgs, set.args + FRESH_ARGS);
     }
 
     void VoxelGI::UpdateVoxels() {
@@ -434,7 +445,7 @@ namespace val_cg {
         cmd->SetBufferSRV(CS, 4, staticRays);
         cmd->SetBufferSRV(CS, 5, staticIndex);
         cmd->SetBufferSRV(CS, 6, staticLight);
-        cmd->SetBufferSRV(CS, 7, dynamics.lastFrame);
+        cmd->SetBufferSRV(CS, 7, dragonState);
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "UpdateStatic", CS));
         cmd->SetComputeUAV(0, statics.history);
         CastRays(statics);
@@ -462,25 +473,22 @@ namespace val_cg {
             cmd->SetBufferSRV(CS, 3, set->history);
             cmd->SetBufferSRV(CS, 4, set->lastFrame);
             cmd->SetTexture(CS, 0, set->irradiance);
-            cmd->DispatchThreadsIndirect(set->args, VOXEL_ARGS);
+            cmd->DispatchThreadsIndirect(listArgs, set->args + VOXEL_ARGS);
         }
         cmd->UnbindTextures(CS, 0, 5);
     }
 
-    // VAL_GI_COUNTS=1: length of both update lists in every frame. Waits for the GPU.
+    // VAL_GI_COUNTS=1: length of the voxel lists in every frame. Waits for the GPU.
     void VoxelGI::PrintCounts() {
         static const char* counts = std::getenv("VAL_GI_COUNTS");
         if (!counts) return;
-        if (!argsStaging) argsStaging = CreateReadback(ARGS * sizeof(unsigned));
-        std::cout << "[gi] frame " << frame - 2;
-        for (const VoxelSet* set : {&statics, &dynamics})
-        {
-            unsigned args[ARGS];
-            game->GetCommandList()->CopyBuffer(argsStaging, set->args);
-            argsStaging->Readback(args, sizeof(args));
-            std::cout << (set == &statics ? ": street " : ", dragon ") << args[2] << " voxels, " << args[14] << " fresh";
-        }
-        std::cout << "\n";
+        unsigned args[3 * LIST_ARGS];
+        if (!argsStaging) argsStaging = CreateReadback(sizeof(args));
+        game->GetCommandList()->CopyBuffer(argsStaging, listArgs);
+        argsStaging->Readback(args, sizeof(args));
+        const unsigned* dragon = args + DYNAMIC_ARGS;
+        std::cout << "[gi] frame " << frame - 2 << ": street " << args[2] << " voxels, " << args[14] << " fresh, dragon "
+                  << dragon[2] << " voxels, " << dragon[14] << " fresh, " << args[NEAR_ARGS + 6] << " near the dragon\n";
     }
 
     // VAL_GI_DUMP=name: irradiance of every pixel as float4 in name_<frame>.f32, from frame VAL_SCREENSHOT_FRAME on.

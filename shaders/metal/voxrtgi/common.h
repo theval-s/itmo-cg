@@ -117,14 +117,18 @@ inline float3 DynamicNormal(const device void* primitiveData, constant GIParams&
 
 // ---- Light arriving at the voxels ----
 // Voxels of the street are numbered (staticIndex), those of the dragon use their index in the grid.
+// dragonState: frame in which a voxel was last near the dragon, and LIT. Rays that hit the dragon read it.
 constant uint FRESH = 0x80000000;   // in an update list: the voxel has no value from the previous frame
-constant uint LIT   = 0x80000000;   // in dynamicFrame: the sun reaches the voxel
+constant uint LIT   = 0x80000000;   // in dragonState: the sun reaches the voxel
 
-// Adds a voxel to an update list, once per frame, and to freshList if it has no history. args: see ResetList.
+// Indirect arguments of all lists, 18 uints each: visible street voxels, visible dragon voxels, all voxels near the dragon.
+constant uint LIST_ARGS = 18, DYNAMIC_ARGS = 18, NEAR_ARGS = 36;
+
+// Adds a voxel to an update list, once per frame, and to freshList if it has no history. args: see ResetLists.
 inline void AddToList(uint voxel, device atomic_uint* lastFrame, device uint* list, device uint* freshList,
                       device atomic_uint* args, constant GIParams& p) {
     if (atomic_load_explicit(&lastFrame[voxel], memory_order_relaxed) == p.frame) return;   // cheaper than an exchange
-    const uint last = atomic_exchange_explicit(&lastFrame[voxel], p.frame, memory_order_relaxed) & ~LIT;
+    const uint last = atomic_exchange_explicit(&lastFrame[voxel], p.frame, memory_order_relaxed);
     if (last == p.frame) return;
     const uint entry = voxel | (last + 1 != p.frame ? FRESH : 0);
     list[atomic_fetch_add_explicit(&args[2], 1, memory_order_relaxed)] = entry;

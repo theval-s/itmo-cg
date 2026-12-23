@@ -109,17 +109,16 @@ kernel void AverageColors(const device float4* sums   [[buffer(8)]],
     colors[id] = pack_float_to_unorm10a2(float4(sums[id].rgb / sums[id].w, 1));
 }
 
-// Every frame: lists the voxels that contain the dragon and all their neighbours, so that light is ready where it moves
-// and where trilinear sampling reads. A triangle touches the bigger box if it touches one of the 27 voxels around it.
+// Every frame: lists the voxels that contain the dragon and all their neighbours, for the lit test. A triangle
+// touches the bigger box if it touches one of the 27 voxels around it.
 constant float NEIGHBOURS = 1;   // in voxels
 
 kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
                             const device Vertex*       vertices  [[buffer(8)]],
                             const device packed_uint3* triangles [[buffer(9)]],
-                            device atomic_uint*        lastFrame [[buffer(16)]],
+                            device atomic_uint*        state     [[buffer(16)]],   // dragonState
                             device uint*               list      [[buffer(17)]],
                             device atomic_uint*        args      [[buffer(18)]],
-                            device uint*               freshList [[buffer(19)]],
                             uint id [[thread_position_in_grid]]) {
     const uint3 t = triangles[id];
     const float3 a = (float4(vertices[t.x].position, 1) * p.dynamicWorld).xyz;
@@ -129,5 +128,10 @@ kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
     for (uint z = tri.lo.z; z <= tri.hi.z; z++)
         for (uint y = tri.lo.y; y <= tri.hi.y; y++)
             for (uint x = tri.lo.x; x <= tri.hi.x; x++)
-                if (Overlaps(tri, uint3(x, y, z))) AddToList(VoxelIndex(uint3(x, y, z), p), lastFrame, list, freshList, args, p);
+                if (Overlaps(tri, uint3(x, y, z))) {
+                    const uint voxel = VoxelIndex(uint3(x, y, z), p);
+                    if (atomic_load_explicit(&state[voxel], memory_order_relaxed) == p.frame) continue;   // cheaper than an exchange
+                    if (atomic_exchange_explicit(&state[voxel], p.frame, memory_order_relaxed) != p.frame)
+                        list[atomic_fetch_add_explicit(&args[NEAR_ARGS + 6], 1, memory_order_relaxed)] = voxel;
+                }
 }
