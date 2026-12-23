@@ -56,6 +56,8 @@ namespace val_cg {
             math::Float4 dynamicColor;
             unsigned     raysPerFrame;
             unsigned     padding[3];
+            math::Float4 boxMin;       // around the dragon
+            math::Float4 boxMax;
         };
         void UpdateParams();
         rhi::GpuBuffer* CreateGpuBuffer(size_t count, unsigned stride);   // GPU-only, zeroed
@@ -87,6 +89,7 @@ namespace val_cg {
         rhi::GpuAccelerationStructure* staticBLAS  = nullptr;
         rhi::GpuAccelerationStructure* dynamicBLAS = nullptr;
         rhi::GpuAccelerationStructure* tlas        = nullptr;
+        math::BoundingBox              dynamicBox;   // around the dragon, without its world matrix
 
         // ---- Static voxels: a cube of gridSize^3, V of them occupied ----
         static constexpr unsigned FACES = 6, RAYS = 128;   // RAYS: same in common.h

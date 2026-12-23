@@ -28,6 +28,7 @@ struct GIParams {
     float4x4 dynamicWorld;    // world matrix of the dragon
     float4   dynamicColor;    // the dragon has one colour, linear
     uint     raysPerFrame;    // time split: rays per voxel face and frame, out of 128
+    float4   boxMin, boxMax;  // around the dragon, world space
 };
 
 // Both vertex formats are 32 bytes with the position first. normal and uv are only right for the street.

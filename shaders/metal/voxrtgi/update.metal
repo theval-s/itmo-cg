@@ -42,6 +42,13 @@ static float4 blended(float4 history, float3 light, bool fresh, constant GIParam
     return float4(mix(history.rgb, light, fresh ? 1 : p.blend), 1);
 }
 
+// Does a ray come through the box around the dragon? True if it starts inside.
+static bool hitsDragonBox(float3 origin, float3 dir, float end, constant GIParams& p) {
+    const float3 a = (p.boxMin.xyz - origin) / dir, b = (p.boxMax.xyz - origin) / dir;
+    const float3 enter = min(a, b), leave = max(a, b);
+    return max(max3(enter.x, enter.y, enter.z), p.rayStart) <= min(min3(leave.x, leave.y, leave.z), end);
+}
+
 // The street: only the dragon can have changed what a ray sees, so trace the dragon up to the cached hit.
 // Threads: ray, face, list entry. The size of a group says how many of the 128 rays are cast (time split).
 kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
@@ -67,7 +74,10 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
 
     intersector<triangle_data, instancing> tracer;
     tracer.assume_geometry_type(geometry_type::triangle);
-    const auto hit = tracer.intersect(ray(origin, dir, p.rayStart, end), tlas, MASK_DYNAMIC);
+    intersector<triangle_data, instancing>::result_type hit;
+    hit.type = intersection_type::none;
+    if (hitsDragonBox(origin, dir, end, p))   // most rays miss it, and this is cheaper than a trace
+        hit = tracer.intersect(ray(origin, dir, p.rayStart, end), tlas, MASK_DYNAMIC);
 
     float3 light;
     if (hit.type != intersection_type::none)

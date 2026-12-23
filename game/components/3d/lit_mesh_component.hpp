@@ -27,6 +27,11 @@ class LitMeshComponent : virtual public MeshComponent {
         rhi::GpuBuffer* VertexBuffer() const { return vb; }
         rhi::GpuBuffer* IndexBuffer()  const { return ib; }
         unsigned IndexCount() const { return static_cast<unsigned>(indices.size()); }
+        math::BoundingBox LocalBounds() const {   // around the vertices, without the world matrix
+            math::BoundingBox box;   // points holds position and colour in turn
+            math::BoundingBox::CreateFromPoints(box, points.size() / 2, reinterpret_cast<const math::Float3*>(points.data()), 2 * sizeof(math::Float4));
+            return box;
+        }
         const math::Float4& DiffuseColor() const { return cbData.matDiffuse; }   // the same goes into the G-buffer
 
     protected:

@@ -81,6 +81,7 @@ namespace val_cg {
 
         staticBLAS  = CreateBLAS(*scene);
         dynamicBLAS = CreateBLAS(*dynamicModel);
+        dynamicBox  = dynamicModel->LocalBounds();
         tlas        = dev->CreateTLAS(2);
 
         if (const char* v = std::getenv("VAL_GI_VOXELS")) gridSize = static_cast<unsigned>(std::atoi(v));
@@ -299,6 +300,11 @@ namespace val_cg {
         p.dynamicWorld  = dynamicModel->GetWorldMatrix().Transpose();
         p.dynamicColor  = dynamicModel->DiffuseColor();
         p.raysPerFrame  = raysPerFrame;
+        BoundingBox box;
+        dynamicBox.Transform(box, dynamicModel->GetWorldMatrix());
+        const Vector3 center = box.Center, extents = Vector3(box.Extents) + Vector3(0.01f);   // a bit bigger, against rounding
+        p.boxMin = {center.x - extents.x, center.y - extents.y, center.z - extents.z, 0.f};
+        p.boxMax = {center.x + extents.x, center.y + extents.y, center.z + extents.z, 0.f};
         paramsCB->Update(&p, sizeof(p));
     }
 
