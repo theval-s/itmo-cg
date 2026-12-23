@@ -61,6 +61,9 @@ namespace val_cg::rhi::metal {
         void BeginFrameIfNeeded();
         void EnsureRenderEncoder();
         void EnsureComputeEncoder();   // also does copies/fills: Metal 4 has no blit encoder
+        // Commands in one MTL4 compute encoder run concurrently: barrier before each one but the first.
+        void ComputeBarrierIfNeeded();
+        bool computeHasWork = false;
         void EndEncoder();
         void FlushPendingClears();
         // Commit the open command buffer and signal frameEvent with the next value.

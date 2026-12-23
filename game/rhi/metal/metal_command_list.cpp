@@ -175,8 +175,6 @@ namespace val_cg::rhi::metal {
             std::cerr << cmdBuf->error()->localizedDescription()->utf8String() << std::endl;
         }
         cmdBuf = nullptr;
-
-        // TODO(you), phase I
     }
 
     void MetalCommandList::EndFrame() {

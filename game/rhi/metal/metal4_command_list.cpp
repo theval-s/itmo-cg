@@ -126,7 +126,14 @@ namespace val_cg::rhi::metal {
         if (!cmdBufOpen) return;
         EndEncoder();
         cmdBuf->endCommandBuffer();
-        queue->commit(&cmdBuf, 1);
+        auto* options = MTL4::CommitOptions::alloc()->init();
+        const MTL4::CommitFeedbackHandlerFunction onFeedback = [](MTL4::CommitFeedback* feedback) {
+            if (auto* err = feedback->error())
+                std::cerr << "[Metal4] GPU error: " << err->localizedDescription()->utf8String() << std::endl;
+        };
+        options->addFeedbackHandler(onFeedback);
+        queue->commit(&cmdBuf, 1, options);
+        options->release();
         queue->signalEvent(frameEvent, ++eventValue);
         cmdBufOpen = false;
     }
@@ -152,7 +159,10 @@ namespace val_cg::rhi::metal {
     }
 
     void Metal4CommandList::SubmitAndWait() {
-        // TODO
+        if (!cmdBufOpen) return;
+
+        Commit();
+        frameEvent->waitUntilSignaledValue(eventValue, DISPATCH_TIME_FOREVER);
     }
 
     uint64_t Metal4CommandList::PushConstants(const void* data, size_t size) {
@@ -196,18 +206,35 @@ namespace val_cg::rhi::metal {
         if (needsEncoder)
         {
             renderEncoder = cmdBuf->renderCommandEncoder(rpd);
+            renderEncoder->barrierAfterQueueStages(MTL::StageVertex | MTL::StageFragment | MTL::StageDispatch | MTL::StageBlit,
+                                                 MTL::StageVertex | MTL::StageFragment, MTL4::VisibilityOptionDevice);
             renderEncoder->setArgumentTable(vertexTable, MTL::RenderStageVertex);
             renderEncoder->setArgumentTable(fragmentTable, MTL::RenderStageFragment);
             renderEncoder->setViewport(MTL::Viewport(viewport[0], viewport[1], viewport[2], viewport[3], 0.0, 1.0));
             ApplyPipeline();
 
-            // TODO barrier?
+
         }
         rpd->release();
     }
 
     void Metal4CommandList::EnsureComputeEncoder() {
-        // TODO
+        if (computeEncoder) return;
+        BeginFrameIfNeeded();
+        EndEncoder();
+        computeEncoder = cmdBuf->computeCommandEncoder();
+        computeEncoder->barrierAfterQueueStages(
+            MTL::StageVertex | MTL::StageFragment | MTL::StageDispatch | MTL::StageBlit,
+            MTL::StageDispatch | MTL::StageBlit, MTL4::VisibilityOptionDevice);
+        computeEncoder->setArgumentTable(computeTable);
+        computeHasWork = false;
+    }
+
+    void Metal4CommandList::ComputeBarrierIfNeeded() {
+        if (computeHasWork)
+            computeEncoder->barrierAfterEncoderStages(MTL::StageDispatch | MTL::StageBlit,
+                MTL::StageDispatch | MTL::StageBlit, MTL4::VisibilityOptionDevice);
+        computeHasWork = true;
     }
 
     void Metal4CommandList::EndEncoder() {
@@ -388,7 +415,30 @@ namespace val_cg::rhi::metal {
 
     void Metal4CommandList::SetBufferSRV(ShaderStage stage, unsigned slot, GpuBuffer* buf) {
         if (slot >= MAX_BUFFER_RANGE) throw std::runtime_error("Buffer SRV slot out of range: " + std::to_string(slot));
-        // TODO
+
+        auto BufferAddress = [](GpuBuffer* buf)
+        {
+            auto* mtlBuf = static_cast<MetalBuffer*>(buf);
+            return (mtlBuf && mtlBuf->buffer) ? mtlBuf->buffer->gpuAddress() : MTL::GPUAddress{};
+        };
+        switch (stage)
+        {
+        case ShaderStage::Vertex:
+            {
+                vertexTable->setAddress(BufferAddress(buf), SRV_BUFFER_BASE + slot);
+                break;
+            }
+        case ShaderStage::Pixel:
+            {
+                fragmentTable->setAddress(BufferAddress(buf), SRV_BUFFER_BASE + slot);
+                break;
+            }
+        case ShaderStage::Compute:
+            {
+                std::cerr << "Compute shader srv binding not implemented\n";
+                break;
+            }
+        }
     }
 
     void Metal4CommandList::UnbindTextures(ShaderStage stage, unsigned start, int count) {
@@ -400,6 +450,8 @@ namespace val_cg::rhi::metal {
                 for (int i = start; i < start + count; i++)
                 {
                     vertexTable->setTexture(MTL::ResourceID{}, i);
+                    if (i >= MAX_BUFFER_RANGE) continue;
+                    vertexTable->setAddress(MTL::GPUAddress{}, SRV_BUFFER_BASE + i);
                 }
                 break;
             }
@@ -408,6 +460,8 @@ namespace val_cg::rhi::metal {
                 for (int i = start; i < start + count; i++)
                 {
                     fragmentTable->setTexture(MTL::ResourceID{}, i);
+                    if (i >= MAX_BUFFER_RANGE) continue;
+                    fragmentTable->setAddress(MTL::GPUAddress{}, SRV_BUFFER_BASE + i);
                 }
                 break;
             }
@@ -444,7 +498,14 @@ namespace val_cg::rhi::metal {
     }
 
     void Metal4CommandList::DrawIndexedInstancedIndirect(GpuBuffer* args, unsigned argsOffset) {
-        // TODO
+        EnsureRenderEncoder();
+        if (!renderEncoder || !pipeline || !pipeline->pso || !args || !indexBuffer || !indexBuffer->buffer) return;
+        auto* mtlBufArgs = static_cast<MetalBuffer*>(args);
+        FlushConstantBuffers();
+
+        renderEncoder->drawIndexedPrimitives(ToMTL(pipeline->topology),ToMTL(indexFormat),
+            indexBuffer->buffer->gpuAddress(), indexBuffer->buffer->length(),
+            mtlBufArgs->buffer->gpuAddress() + argsOffset);
     }
 
     // ---------------------------------------------------------------- compute
@@ -470,15 +531,56 @@ namespace val_cg::rhi::metal {
     }
 
     void Metal4CommandList::Dispatch(unsigned groupsX, unsigned groupsY, unsigned groupsZ) {
-        // TODO
+        if (!computeShader) return;
+
+        EnsureComputeEncoder();
+        for (int i = 0; i < MAX_BUFFER_RANGE; i++)
+        {
+            if (computeUAVs[i] && computeUAVs[i]->counter && pendingCounterReset[i] != NO_RESET)
+            {
+                ComputeBarrierIfNeeded();
+                computeEncoder->fillBuffer(computeUAVs[i]->counter, NS::Range(0,4), pendingCounterReset[i]);
+                pendingCounterReset[i] = NO_RESET;
+            }
+        }
+        computeEncoder->setComputePipelineState(computeShader->computePso);
+        static_assert(MAX_CB_SLOTS==MAX_BUFFER_RANGE);
+        for (int i = 0; i < MAX_CB_SLOTS; i++)
+        {
+            auto ccb = computeCBs[i];
+            if (ccb)
+            {
+                computeTable->setAddress(CBAddress(ccb), i);
+            }
+
+            auto uav = computeUAVs[i];
+            if (uav)
+            {
+                if (uav->buffer) computeTable->setAddress(uav->buffer->gpuAddress(), UAV_BUFFER_BASE + i);
+                if (uav->counter) computeTable->setAddress(uav->counter->gpuAddress(), COUNTER_BUFFER_BASE + i);
+            }
+        }
+
+        ComputeBarrierIfNeeded();
+        computeEncoder->dispatchThreadgroups(MTL::Size(groupsX, groupsY, groupsZ),
+            MTL::Size(computeShader->threadsPerGroup, 1, 1));
     }
 
     void Metal4CommandList::CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer) {
-        // TODO
+        auto* mtlAppend = static_cast<MetalBuffer*>(appendBuffer);
+        auto* mtlDst = static_cast<MetalBuffer*>(dst);
+        if (!mtlAppend->counter) return;
+        EnsureComputeEncoder();
+        ComputeBarrierIfNeeded();
+        computeEncoder->copyFromBuffer(mtlAppend->counter, 0, mtlDst->buffer, dstOffset, 4);
     }
 
     void Metal4CommandList::CopyBuffer(GpuBuffer* dst, GpuBuffer* src) {
-        // TODO
+        auto* mtlSrc = static_cast<MetalBuffer*>(src);
+        auto* mtlDst = static_cast<MetalBuffer*>(dst);
+        EnsureComputeEncoder();
+        ComputeBarrierIfNeeded();
+        computeEncoder->copyFromBuffer(mtlSrc->buffer, 0, mtlDst->buffer, 0, mtlSrc->buffer->length());
     }
 
 }
