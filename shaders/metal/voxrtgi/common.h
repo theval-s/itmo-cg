@@ -19,6 +19,8 @@ struct GIParams {
     float4   grid;            // xyz = lowest corner, w = size of a voxel
     uint     gridSize;        // voxels per side
     uint     voxelCount;      // occupied static voxels
+    float    rayStart;        // GI rays skip everything nearer than this
+    float    rayLength;       // diagonal of the grid
 };
 
 // Both vertex formats are 32 bytes with the position first. normal and uv are only right for the street.
@@ -63,3 +65,33 @@ inline int3 VoxelAt(float3 worldPos, constant GIParams& p) { return int3(floor((
 inline bool InGrid(int3 v, constant GIParams& p)           { return all(v >= 0) && all(v < int(p.gridSize)); }
 inline uint VoxelIndex(uint3 v, constant GIParams& p)      { return v.x + p.gridSize * (v.y + p.gridSize * v.z); }
 inline uint3 UnpackVoxel(uint packed)                      { return uint3(packed, packed >> 8, packed >> 16) & 0xFF; }
+
+// ---- Voxel faces and their rays ----
+constant uint RAYS = 128;   // per face. Faces are +x -x +y -y +z -z
+
+inline float3 FaceNormal(uint face) {
+    float3 n = 0;
+    n[face / 2] = face % 2 ? -1 : 1;
+    return n;
+}
+
+inline uint DominantFace(float3 n) {
+    const float3 a = abs(n);
+    const uint axis = a.x >= a.y && a.x >= a.z ? 0 : a.y >= a.z ? 1 : 2;
+    return axis * 2 + (n[axis] < 0);
+}
+
+inline float3 FaceCenter(uint3 voxel, uint face, constant GIParams& p) {
+    return p.grid.xyz + (float3(voxel) + 0.5f + 0.5f * FaceNormal(face)) * p.grid.w;
+}
+
+// Cached ray: low 16 bits = normal of the hit, high 16 bits = distance / rayLength, 65535 = no hit.
+constant uint NO_HIT = 0xFFFFFFFF;
+
+inline uint PackHit(float distance, float3 normal, constant GIParams& p) {
+    const uint d = uint(round(saturate(distance / p.rayLength) * 65534));
+    return d << 16 | (pack_float_to_snorm4x8(float4(OctEncode(normal), 0, 0)) & 0xFFFF);
+}
+
+inline float  HitDistance(uint hit, constant GIParams& p) { return float(hit >> 16) / 65534 * p.rayLength; }
+inline float3 HitNormal(uint hit)                         { return OctDecode(unpack_snorm4x8_to_float(hit).xy); }

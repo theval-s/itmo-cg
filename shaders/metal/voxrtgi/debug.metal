@@ -4,8 +4,8 @@
 using namespace raytracing;
 
 // Views of the voxel data. Magenta = the street is in an empty voxel, which must never happen.
-static float3 VoxelView(float3 worldPos, float3 albedo, bool isStatic, constant GIParams& p,
-                        const device uint* staticIndex, const device uint* voxelColors) {
+static float3 VoxelView(float3 worldPos, float3 normal, float3 albedo, bool isStatic, constant GIParams& p,
+                        const device uint* staticIndex, const device uint* voxelColors, const device uint* rayCache) {
     // 4: plain colour of the surface, to compare with 5
     if (p.debugView == 4 || !isStatic) return pow(albedo, 1 / 2.2f);
 
@@ -14,7 +14,13 @@ static float3 VoxelView(float3 worldPos, float3 albedo, bool isStatic, constant 
     if (voxel == EMPTY) return float3(1, 0, 1);
 
     // 5: colour of the voxel
-    return pow(unpack_unorm10a2_to_float(voxelColors[voxel]).rgb, 1 / 2.2f);
+    if (p.debugView == 5) return pow(unpack_unorm10a2_to_float(voxelColors[voxel]).rgb, 1 / 2.2f);
+
+    // 6: average cached hit distance of the voxel face that looks the same way. White = 20 units or more, or no hit.
+    const device uint* hits = rayCache + (voxel * 6 + DominantFace(normal)) * RAYS;
+    float sum = 0;
+    for (uint i = 0; i < RAYS; i++) sum += hits[i] == NO_HIT ? 1 : min(HitDistance(hits[i], p) / 20, 1.f);
+    return sum / RAYS;
 }
 
 fragment float4 DebugPS(float4 pos [[position]],
@@ -22,6 +28,7 @@ fragment float4 DebugPS(float4 pos [[position]],
                         instance_acceleration_structure tlas [[buffer(8)]],
                         const device uint* staticIndex [[buffer(9)]],
                         const device uint* voxelColors [[buffer(10)]],
+                        const device uint* rayCache    [[buffer(11)]],
                         texture2d<float> diffuseTex [[texture(0)]],
                         texture2d<float> normalTex  [[texture(1)]],
                         depth2d<float>   depthTex   [[texture(2)]],
@@ -36,8 +43,8 @@ fragment float4 DebugPS(float4 pos [[position]],
         if (depth == 1) return float4(0, 0, 0, 1);
         const float3 stored   = diffuseTex.read(px).rgb;
         const bool   isStatic = uint(idTex.read(px).r) == p.sceneId;
-        return float4(VoxelView(worldPos, isStatic ? stored * stored : stored, isStatic, p,
-                                staticIndex, voxelColors), 1);
+        return float4(VoxelView(worldPos, normalTex.read(px).xyz, isStatic ? stored * stored : stored, isStatic, p,
+                                staticIndex, voxelColors, rayCache), 1);
     }
 
     ray r(cam, normalize(toPixel));

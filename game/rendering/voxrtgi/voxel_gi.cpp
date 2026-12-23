@@ -6,6 +6,7 @@
 #include "game.hpp"
 #include "rendering/rendering_system.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -15,15 +16,32 @@ namespace val_cg {
     using namespace val_cg::math;
 
     namespace {
-        constexpr char LIGHTING_SHADER[]  = "./shaders/metal/voxrtgi/lighting.metal";
-        constexpr char DEBUG_SHADER[]     = "./shaders/metal/voxrtgi/debug.metal";
-        constexpr char NORMALS_SHADER[]   = "./shaders/metal/voxrtgi/triangle_normals.metal";
-        constexpr char VOXELIZE_SHADER[]  = "./shaders/metal/voxrtgi/voxelize.metal";
+        constexpr char LIGHTING_SHADER[]   = "./shaders/metal/voxrtgi/lighting.metal";
+        constexpr char DEBUG_SHADER[]      = "./shaders/metal/voxrtgi/debug.metal";
+        constexpr char NORMALS_SHADER[]    = "./shaders/metal/voxrtgi/triangle_normals.metal";
+        constexpr char VOXELIZE_SHADER[]   = "./shaders/metal/voxrtgi/voxelize.metal";
+        constexpr char PRECOMPUTE_SHADER[] = "./shaders/metal/voxrtgi/precompute.metal";
 
         constexpr unsigned MASK_STATIC = 1, MASK_DYNAMIC = 2;   // same in common.h
 
         constexpr unsigned VERTEX_STRIDE = sizeof(SceneComponent::Vertex);
         static_assert(VERTEX_STRIDE == sizeof(PhongVertex));
+
+        // Cosine-distributed directions around +z from the first Sobol points.
+        // Every aligned block of 16, 32 or 64 covers the hemisphere evenly on its own.
+        std::vector<Vector3> CosineDirections(unsigned count) {
+            std::vector<Vector3> dirs;
+            for (unsigned i = 0; i < count; i++)
+            {
+                unsigned x = 0xd8f16adf, y = 0xcd613e30;   // fixed random XOR, keeps the points off the grid lines
+                unsigned vx = 1u << 31, vy = 1u << 31;
+                for (unsigned bits = i; bits; bits >>= 1, vx >>= 1, vy ^= vy >> 1)
+                    if (bits & 1) { x ^= vx; y ^= vy; }
+                const float u = x / 4294967296.f, angle = 2.f * PI * (y / 4294967296.f);
+                dirs.push_back({std::sqrt(u) * std::cos(angle), std::sqrt(u) * std::sin(angle), std::sqrt(1.f - u)});
+            }
+            return dirs;
+        }
     }
 
     VoxelGI::VoxelGI(Game* game, SceneComponent* scene, LitModelComponent* dynamicModel, DirectionalLightComponent* sun)
@@ -53,6 +71,7 @@ namespace val_cg {
         if (gridSize < 8 || gridSize > 128) throw std::runtime_error("VAL_GI_VOXELS must be 8 to 128");
         dispatchCB = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(unsigned), /*dynamic*/true});
         VoxelizeStatic();
+        CacheStaticRays();
     }
 
     rhi::GpuBuffer* VoxelGI::CreateGpuBuffer(size_t count, unsigned stride) {
@@ -152,6 +171,47 @@ namespace val_cg {
         cmd->TimeMark("voxel colours");
     }
 
+    void VoxelGI::CacheStaticRays() {
+        constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* dev = game->GetDevice();
+        auto* cmd = game->GetCommandList();
+
+        // The same directions for each face, turned towards +x -x +y -y +z -z
+        std::vector<Float4> directions;
+        const auto local = CosineDirections(RAYS);
+        for (unsigned face = 0; face < FACES; face++)
+        {
+            const unsigned axis = face / 2;
+            for (const Vector3& d : local)
+            {
+                float v[3];
+                v[axis]           = face % 2 ? -d.z : d.z;
+                v[(axis + 1) % 3] = d.x;
+                v[(axis + 2) % 3] = d.y;
+                directions.push_back({v[0], v[1], v[2], 0.f});
+            }
+        }
+        rhi::BufferDesc bd;
+        bd.type            = rhi::BufferType::Structured;
+        bd.structureStride = sizeof(Float4);
+        bd.byteWidth       = directions.size() * sizeof(Float4);
+        rayDirections = dev->CreateBuffer(bd, directions.data());
+        staticRays    = CreateGpuBuffer(size_t(voxelCount) * FACES * RAYS, sizeof(unsigned));
+
+        UpdateParams();
+        BuildScene();
+        cmd->TimeMark("tlas");
+        cmd->SetComputeShader(dev->CreateShader(PRECOMPUTE_SHADER, "CacheRays", CS));
+        cmd->SetAccelerationStructure(CS, 0, tlas);
+        cmd->SetBufferSRV(CS, 1, staticVoxels);
+        cmd->SetBufferSRV(CS, 2, rayDirections);
+        cmd->SetComputeUAV(0, staticRays);
+        cmd->DispatchThreads(RAYS, FACES, voxelCount, RAYS, 1, 1);   // 62M rays at 128^3 take 60 ms
+        cmd->UnbindComputeUAVs(0, 1);
+        cmd->UnbindTextures(CS, 0, 3);
+        cmd->TimeMark("ray cache");
+    }
+
     rhi::GpuAccelerationStructure* VoxelGI::CreateBLAS(const LitMeshComponent& mesh) {
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
@@ -209,6 +269,8 @@ namespace val_cg {
         p.grid          = {gridMin.x, gridMin.y, gridMin.z, voxelSize};
         p.gridSize      = gridSize;
         p.voxelCount    = voxelCount;
+        p.rayStart      = std::sqrt(3.f) * voxelSize;   // one voxel diagonal; tune in step 4
+        p.rayLength     = std::sqrt(3.f) * voxelSize * static_cast<float>(gridSize);
         paramsCB->Update(&p, sizeof(p));
     }
 
@@ -230,6 +292,7 @@ namespace val_cg {
             cmd->SetAccelerationStructure(rhi::ShaderStage::Pixel, 0, tlas);
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 1, staticIndex);
             cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 2, staticColors);
+            cmd->SetBufferSRV(rhi::ShaderStage::Pixel, 3, staticRays);
         }
         cmd->SetConstantBuffer(rhi::ShaderStage::Pixel, 0, paramsCB);
         cmd->SetTexture(rhi::ShaderStage::Pixel, 0, gbuffer.DiffuseSpec());
