@@ -27,6 +27,7 @@ class LitMeshComponent : virtual public MeshComponent {
         rhi::GpuBuffer* VertexBuffer() const { return vb; }
         rhi::GpuBuffer* IndexBuffer()  const { return ib; }
         unsigned IndexCount() const { return static_cast<unsigned>(indices.size()); }
+        const math::Float4& DiffuseColor() const { return cbData.matDiffuse; }   // the same goes into the G-buffer
 
     protected:
         // Creates phongCB. Call once from Initialize().

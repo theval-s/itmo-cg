@@ -25,6 +25,8 @@ struct GIParams {
     uint     giOff;           // constant ambient light instead
     uint     whiteTest;       // every correct ray returns 1, so all irradiance must be 1
     uint     skyLight;        // rays that hit nothing see the sky
+    float4x4 dynamicWorld;    // world matrix of the dragon
+    float4   dynamicColor;    // the dragon has one colour, linear
 };
 
 // Both vertex formats are 32 bytes with the position first. normal and uv are only right for the street.
@@ -45,6 +47,7 @@ inline float3 WorldPosition(float2 pixel, float depth, constant GIParams& p) {
 constant uint MASK_STATIC  = 1;
 constant uint MASK_DYNAMIC = 2;
 constant uint MASK_ALL     = 3;
+constant uint DYNAMIC_ID   = 1;
 
 // Unit vector <-> two numbers in -1..1 (octahedral mapping).
 inline float2 OctEncode(float3 n) {
@@ -69,6 +72,7 @@ inline int3 VoxelAt(float3 worldPos, constant GIParams& p) { return int3(floor((
 inline bool InGrid(int3 v, constant GIParams& p)           { return all(v >= 0) && all(v < int(p.gridSize)); }
 inline uint VoxelIndex(uint3 v, constant GIParams& p)      { return v.x + p.gridSize * (v.y + p.gridSize * v.z); }
 inline uint3 UnpackVoxel(uint packed)                      { return uint3(packed, packed >> 8, packed >> 16) & 0xFF; }
+inline uint3 VoxelFromIndex(uint i, constant GIParams& p)  { return uint3(i, i / p.gridSize, i / p.gridSize / p.gridSize) % p.gridSize; }
 
 // ---- Voxel faces and their rays ----
 constant uint RAYS = 128;   // per face. Faces are +x -x +y -y +z -z
@@ -100,8 +104,29 @@ inline uint PackHit(float distance, float3 normal, constant GIParams& p) {
 inline float  HitDistance(uint hit, constant GIParams& p) { return float(hit >> 16) / 65534 * p.rayLength; }
 inline float3 HitNormal(uint hit)                         { return OctDecode(unpack_snorm4x8_to_float(hit).xy); }
 
+// Normal of a ray hit in world space, turned against the ray.
+inline float3 WorldNormal(const device void* primitiveData, bool isDynamic, float3 dir, constant GIParams& p) {
+    float3 n = UnpackNormal(*(const device uint*)primitiveData);
+    if (isDynamic) n = normalize((float4(n, 0) * p.dynamicWorld).xyz);
+    return dot(n, dir) > 0 ? -n : n;
+}
+
 // ---- Light arriving at the voxels ----
-constant uint FRESH = 0x80000000;   // in the update list: the voxel has no value from the previous frame
+// Voxels of the street are numbered (staticIndex), those of the dragon use their index in the grid.
+constant uint FRESH = 0x80000000;   // in an update list: the voxel has no value from the previous frame
+constant uint LIT   = 0x80000000;   // in dynamicFrame: the sun reaches the voxel
+
+// Adds a voxel to an update list, once per frame. args[1] and args[6] = length of the list, args[12] = fresh ones.
+inline void AddToList(uint voxel, device atomic_uint* lastFrame, device uint* list, device atomic_uint* args, constant GIParams& p) {
+    if (atomic_load_explicit(&lastFrame[voxel], memory_order_relaxed) == p.frame) return;   // cheaper than an exchange
+    const uint last = atomic_exchange_explicit(&lastFrame[voxel], p.frame, memory_order_relaxed) & ~LIT;
+    if (last == p.frame) return;
+    const bool fresh = last + 1 != p.frame;
+    const uint slot  = atomic_fetch_add_explicit(&args[1], 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&args[6], 1, memory_order_relaxed);
+    if (fresh) atomic_fetch_add_explicit(&args[12], 1, memory_order_relaxed);
+    list[slot] = voxel | (fresh ? FRESH : 0);
+}
 
 // Light of a ray that hits nothing. Only above the horizon: rays that start under the street leave through its open underside.
 inline float3 Sky(float3 dir, constant GIParams& p) { return p.skyLight && dir.y > 0 ? p.skyColor.rgb : 0; }

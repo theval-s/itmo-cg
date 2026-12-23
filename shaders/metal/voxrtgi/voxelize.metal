@@ -1,4 +1,4 @@
-// Static voxels, once at load: which voxels contain the street, and their average colour.
+// Which voxels contain geometry. The street once at load, with average colours; the dragon every frame.
 #include "common.h"
 
 // Voxels count as this much bigger on each side, in world units. A position rebuilt from
@@ -12,15 +12,20 @@ struct GridTriangle {
     uint3  lo, hi;
 };
 
-static GridTriangle LoadTriangle(const device Vertex* vertices, uint3 t, constant GIParams& p) {
+// From world positions. extra = additional margin in voxels.
+static GridTriangle MakeTriangle(float3 a, float3 b, float3 c, float extra, constant GIParams& p) {
     GridTriangle tri;
-    tri.a  = (float3(vertices[t.x].position) - p.grid.xyz) / p.grid.w;
-    tri.b  = (float3(vertices[t.y].position) - p.grid.xyz) / p.grid.w;
-    tri.c  = (float3(vertices[t.z].position) - p.grid.xyz) / p.grid.w;
-    tri.margin = MARGIN / p.grid.w;
+    tri.a  = (a - p.grid.xyz) / p.grid.w;
+    tri.b  = (b - p.grid.xyz) / p.grid.w;
+    tri.c  = (c - p.grid.xyz) / p.grid.w;
+    tri.margin = MARGIN / p.grid.w + extra;
     tri.lo = uint3(clamp(floor(min3(tri.a, tri.b, tri.c) - tri.margin), 0, p.gridSize - 1));
     tri.hi = uint3(clamp(floor(max3(tri.a, tri.b, tri.c) + tri.margin), 0, p.gridSize - 1));
     return tri;
+}
+
+static GridTriangle LoadTriangle(const device Vertex* vertices, uint3 t, constant GIParams& p) {
+    return MakeTriangle(vertices[t.x].position, vertices[t.y].position, vertices[t.z].position, 0, p);
 }
 
 // Separating axis test, touching counts as overlap (Akenine-Moller 2001).
@@ -102,4 +107,26 @@ kernel void AverageColors(const device float4* sums   [[buffer(8)]],
                           device uint*         colors [[buffer(16)]],
                           uint id [[thread_position_in_grid]]) {
     colors[id] = pack_float_to_unorm10a2(float4(sums[id].rgb / sums[id].w, 1));
+}
+
+// Every frame: lists the voxels that contain the dragon and all their neighbours, so that light is ready where it moves
+// and where trilinear sampling reads. A triangle touches the bigger box if it touches one of the 27 voxels around it.
+constant float NEIGHBOURS = 1;   // in voxels
+
+kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
+                            const device Vertex*       vertices  [[buffer(8)]],
+                            const device packed_uint3* triangles [[buffer(9)]],
+                            device atomic_uint*        lastFrame [[buffer(16)]],
+                            device uint*               list      [[buffer(17)]],
+                            device atomic_uint*        args      [[buffer(18)]],
+                            uint id [[thread_position_in_grid]]) {
+    const uint3 t = triangles[id];
+    const float3 a = (float4(vertices[t.x].position, 1) * p.dynamicWorld).xyz;
+    const float3 b = (float4(vertices[t.y].position, 1) * p.dynamicWorld).xyz;
+    const float3 c = (float4(vertices[t.z].position, 1) * p.dynamicWorld).xyz;
+    const GridTriangle tri = MakeTriangle(a, b, c, NEIGHBOURS, p);
+    for (uint z = tri.lo.z; z <= tri.hi.z; z++)
+        for (uint y = tri.lo.y; y <= tri.hi.y; y++)
+            for (uint x = tri.lo.x; x <= tri.hi.x; x++)
+                if (Overlaps(tri, uint3(x, y, z))) AddToList(VoxelIndex(uint3(x, y, z), p), lastFrame, list, args, p);
 }

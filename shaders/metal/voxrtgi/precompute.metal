@@ -20,8 +20,7 @@ kernel void CacheRays(constant GIParams& p          [[buffer(0)]],
 
     uint packed = NO_HIT;
     if (hit.type == intersection_type::triangle) {
-        const float3 normal = UnpackNormal(*(const device uint*)hit.primitive_data);   // the street isn't rotated
-        packed = PackHit(hit.distance, dot(normal, dir) > 0 ? -normal : normal, p);
+        packed = PackHit(hit.distance, WorldNormal(hit.primitive_data, false, dir, p), p);
     }
     rays[voxel * 6 * RAYS + slot] = packed;
 }

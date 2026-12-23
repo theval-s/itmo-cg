@@ -27,6 +27,8 @@ namespace val_cg {
         constexpr char TAG_SHADER[]        = "./shaders/metal/voxrtgi/tag.metal";
         constexpr char UPDATE_SHADER[]     = "./shaders/metal/voxrtgi/update.metal";
 
+        constexpr unsigned ARGS = 13;   // length of VoxelSet::args, see ResetList in tag.metal
+
         constexpr unsigned MASK_STATIC = 1, MASK_DYNAMIC = 2;   // same in common.h
 
         constexpr unsigned VERTEX_STRIDE = sizeof(SceneComponent::Vertex);
@@ -288,6 +290,8 @@ namespace val_cg {
         p.giOff         = !enabled;
         p.whiteTest     = whiteTest;
         p.skyLight      = skyLight;
+        p.dynamicWorld  = dynamicModel->GetWorldMatrix().Transpose();
+        p.dynamicColor  = dynamicModel->DiffuseColor();
         paramsCB->Update(&p, sizeof(p));
     }
 
@@ -299,11 +303,17 @@ namespace val_cg {
         cmd->TimeMark("tlas");
         if (!enabled) return;
         cmd->SetConstantBuffer(rhi::ShaderStage::Compute, 0, paramsCB);
+        cmd->SetConstantBuffer(rhi::ShaderStage::Compute, 1, dispatchCB);
+        VoxelizeDynamic();
+        cmd->TimeMark("voxelize dragon");
         FindLitVoxels();
         cmd->TimeMark("lit test");
         TagVisibleVoxels();
         cmd->TimeMark("visible voxels");
         UpdateVoxels();
+        FilterVoxels();
+        cmd->TimeMark("filter");
+        PrintCounts();
         DumpIrradiance();
     }
 
@@ -311,47 +321,75 @@ namespace val_cg {
         constexpr auto CS = rhi::ShaderStage::Compute;
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
-        staticLight   = CreateGpuBuffer(voxelCount, sizeof(unsigned));
-        lastFrame     = CreateGpuBuffer(voxelCount, sizeof(unsigned));
-        updateList    = CreateGpuBuffer(voxelCount, sizeof(unsigned));
-        updateArgs    = CreateGpuBuffer(6, sizeof(unsigned));
-        staticHistory = CreateGpuBuffer(size_t(voxelCount) * FACES, sizeof(Float4));
+        staticLight = CreateGpuBuffer(voxelCount, sizeof(unsigned));
 
         rhi::TextureDesc td;
         td.width  = td.height = static_cast<int>(gridSize);
         td.depth  = static_cast<int>(gridSize * FACES);
         td.format = rhi::TextureFormat::RGBA16_FLOAT;
         td.usage  = rhi::TextureUsage::ShaderResource | rhi::TextureUsage::Storage;
-        staticIrradiance = dev->CreateTexture(td);
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "ClearIrradiance", CS));
-        cmd->SetTexture(CS, 0, staticIrradiance);
-        cmd->DispatchThreads(gridSize, gridSize, gridSize * FACES, 8, 8, 4);
+        for (VoxelSet* set : {&statics, &dynamics})
+        {
+            const size_t count = set == &statics ? voxelCount : size_t(gridSize) * gridSize * gridSize;
+            set->lastFrame  = CreateGpuBuffer(count, sizeof(unsigned));
+            set->list       = CreateGpuBuffer(count, sizeof(unsigned));
+            set->args       = CreateGpuBuffer(ARGS, sizeof(unsigned));
+            set->history    = CreateGpuBuffer(count * FACES, sizeof(Float4));
+            set->irradiance = dev->CreateTexture(td);
+            cmd->SetTexture(CS, 0, set->irradiance);
+            cmd->DispatchThreads(gridSize, gridSize, gridSize * FACES, 8, 8, 4);
+        }
+    }
+
+    void VoxelGI::ResetList(rhi::GpuBuffer* args) {
+        auto* cmd = game->GetCommandList();
+        cmd->SetComputeShader(game->GetDevice()->CreateShader(TAG_SHADER, "ResetList", rhi::ShaderStage::Compute));
+        cmd->SetComputeUAV(0, args);
+        cmd->DispatchThreads(1, 1, 1, 1, 1, 1);
+    }
+
+    void VoxelGI::VoxelizeDynamic() {
+        constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* cmd = game->GetCommandList();
+        ResetList(dynamics.args);
+        cmd->SetComputeShader(game->GetDevice()->CreateShader(VOXELIZE_SHADER, "VoxelizeDynamic", CS));
+        cmd->SetBufferSRV(CS, 0, dynamicModel->VertexBuffer());
+        cmd->SetBufferSRV(CS, 1, dynamicModel->IndexBuffer());
+        cmd->SetComputeUAV(0, dynamics.lastFrame);
+        cmd->SetComputeUAV(1, dynamics.list);
+        cmd->SetComputeUAV(2, dynamics.args);
+        cmd->DispatchThreads(dynamicModel->IndexCount() / 3, 1, 1, 64, 1, 1);
+        cmd->UnbindComputeUAVs(0, 3);
     }
 
     void VoxelGI::FindLitVoxels() {
         constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
-        cmd->SetComputeShader(game->GetDevice()->CreateShader(LIT_SHADER, "LitVoxels", CS));
         cmd->SetAccelerationStructure(CS, 0, tlas);
+        cmd->SetComputeShader(dev->CreateShader(LIT_SHADER, "LitStatic", CS));
         cmd->SetBufferSRV(CS, 1, staticVoxels);
         cmd->SetBufferSRV(CS, 2, staticColors);
         cmd->SetComputeUAV(0, staticLight);
         cmd->DispatchThreads(voxelCount, 1, 1, 64, 1, 1);
+
+        cmd->SetComputeShader(dev->CreateShader(LIT_SHADER, "LitDynamic", CS));
+        cmd->SetBufferSRV(CS, 1, dynamics.list);
+        cmd->SetComputeUAV(0, dynamics.lastFrame);
+        cmd->DispatchThreadsIndirect(dynamics.args, 6 * sizeof(unsigned));
     }
 
     void VoxelGI::TagVisibleVoxels() {
         constexpr auto CS = rhi::ShaderStage::Compute;
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
-        cmd->SetComputeShader(dev->CreateShader(TAG_SHADER, "ResetList", CS));
-        cmd->SetComputeUAV(0, updateArgs);
-        cmd->DispatchThreads(1, 1, 1, 1, 1, 1);
-
+        ResetList(statics.args);
         cmd->SetComputeShader(dev->CreateShader(TAG_SHADER, "TagVisible", CS));
         cmd->SetBufferSRV(CS, 0, staticIndex);
-        cmd->SetComputeUAV(0, lastFrame);
-        cmd->SetComputeUAV(1, updateList);
-        cmd->SetComputeUAV(2, updateArgs);
+        cmd->SetComputeUAV(0, statics.lastFrame);
+        cmd->SetComputeUAV(1, statics.list);
+        cmd->SetComputeUAV(2, statics.args);
         cmd->SetTexture(CS, 0, dev->GetDepthTexture());
         cmd->SetTexture(CS, 1, game->GetRenderingSystem()->GetGBuffer().ObjectId());
         cmd->DispatchThreads(game->GetWidth(), game->GetHeight(), 1, 8, 8, 1);
@@ -362,25 +400,61 @@ namespace val_cg {
         constexpr auto CS = rhi::ShaderStage::Compute;
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
-        cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "UpdateVoxels", CS));
-        cmd->SetBufferSRV(CS, 0, updateList);
-        cmd->SetBufferSRV(CS, 1, staticIndex);
+        cmd->SetAccelerationStructure(CS, 0, tlas);
+        cmd->SetBufferSRV(CS, 1, statics.list);
         cmd->SetBufferSRV(CS, 2, staticVoxels);
-        cmd->SetBufferSRV(CS, 3, staticLight);
-        cmd->SetBufferSRV(CS, 4, rayDirections);
-        cmd->SetBufferSRV(CS, 5, staticRays);
-        cmd->SetComputeUAV(0, staticHistory);
-        cmd->DispatchThreadsIndirect(updateArgs);
+        cmd->SetBufferSRV(CS, 3, rayDirections);
+        cmd->SetBufferSRV(CS, 4, staticRays);
+        cmd->SetBufferSRV(CS, 5, staticIndex);
+        cmd->SetBufferSRV(CS, 6, staticLight);
+        cmd->SetBufferSRV(CS, 7, dynamics.lastFrame);
+        cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "UpdateStatic", CS));
+        cmd->SetComputeUAV(0, statics.history);
+        cmd->DispatchThreadsIndirect(statics.args);
         cmd->TimeMark("update static");
 
-        cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "FilterVoxels", CS));
-        cmd->SetBufferSRV(CS, 3, staticHistory);
-        cmd->SetBufferSRV(CS, 4, lastFrame);
-        cmd->SetTexture(CS, 0, staticIrradiance);
-        cmd->DispatchThreadsIndirect(updateArgs);
+        cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "UpdateDynamic", CS));
+        cmd->SetBufferSRV(CS, 1, dynamics.list);
+        cmd->SetComputeUAV(0, dynamics.history);
+        cmd->DispatchThreadsIndirect(dynamics.args);
+        cmd->TimeMark("update dynamic");
         cmd->UnbindComputeUAVs(0, 1);
-        cmd->UnbindTextures(CS, 0, 6);
-        cmd->TimeMark("filter");
+        cmd->UnbindTextures(CS, 0, 8);
+    }
+
+    void VoxelGI::FilterVoxels() {
+        constexpr auto CS = rhi::ShaderStage::Compute;
+        auto* cmd = game->GetCommandList();
+        cmd->SetComputeShader(game->GetDevice()->CreateShader(UPDATE_SHADER, "FilterVoxels", CS));
+        cmd->SetBufferSRV(CS, 1, staticIndex);
+        cmd->SetBufferSRV(CS, 2, staticVoxels);
+        for (const VoxelSet* set : {&statics, &dynamics})
+        {
+            const unsigned isDynamic = set == &dynamics;
+            dispatchCB->Update(&isDynamic, sizeof(isDynamic));
+            cmd->SetBufferSRV(CS, 0, set->list);
+            cmd->SetBufferSRV(CS, 3, set->history);
+            cmd->SetBufferSRV(CS, 4, set->lastFrame);
+            cmd->SetTexture(CS, 0, set->irradiance);
+            cmd->DispatchThreadsIndirect(set->args);
+        }
+        cmd->UnbindTextures(CS, 0, 5);
+    }
+
+    // VAL_GI_COUNTS=1: length of both update lists in every frame. Waits for the GPU.
+    void VoxelGI::PrintCounts() {
+        static const char* counts = std::getenv("VAL_GI_COUNTS");
+        if (!counts) return;
+        if (!argsStaging) argsStaging = CreateReadback(ARGS * sizeof(unsigned));
+        std::cout << "[gi] frame " << frame - 2;
+        for (const VoxelSet* set : {&statics, &dynamics})
+        {
+            unsigned args[ARGS];
+            game->GetCommandList()->CopyBuffer(argsStaging, set->args);
+            argsStaging->Readback(args, sizeof(args));
+            std::cout << (set == &statics ? ": street " : ", dragon ") << args[1] << " voxels, " << args[12] << " fresh";
+        }
+        std::cout << "\n";
     }
 
     // VAL_GI_DUMP=name: irradiance of every pixel as float4 in name_<frame>.f32, from frame VAL_SCREENSHOT_FRAME on.
@@ -399,7 +473,6 @@ namespace val_cg {
         {
             dump        = CreateGpuBuffer(pixels, sizeof(Float4));
             dumpStaging = CreateReadback(pixels * sizeof(Float4));
-            argsStaging = CreateReadback(6 * sizeof(unsigned));
         }
         cmd->SetComputeShader(dev->CreateShader(DEBUG_SHADER, "DumpIrradiance", CS));
         cmd->SetAccelerationStructure(CS, 0, tlas);
@@ -409,18 +482,15 @@ namespace val_cg {
         cmd->SetTexture(CS, 1, gbuffer.Normal());
         cmd->SetTexture(CS, 2, dev->GetDepthTexture());
         cmd->SetTexture(CS, 6, gbuffer.ObjectId());
-        cmd->SetTexture(CS, 7, staticIrradiance);
+        cmd->SetTexture(CS, 7, statics.irradiance);
+        cmd->SetTexture(CS, 8, dynamics.irradiance);
         cmd->DispatchThreads(game->GetWidth(), game->GetHeight(), 1, 8, 8, 1);
         cmd->CopyBuffer(dumpStaging, dump);
-        cmd->CopyBuffer(argsStaging, updateArgs);
         cmd->UnbindComputeUAVs(0, 1);
-        cmd->UnbindTextures(CS, 0, 8);
+        cmd->UnbindTextures(CS, 0, 9);
 
         std::vector<Float4> data(pixels);
         dumpStaging->Readback(data.data(), pixels * sizeof(Float4));
-        unsigned args[6];
-        argsStaging->Readback(args, sizeof(args));
-        std::cout << "[gi] frame " << index << ": " << args[1] << " voxels updated\n";
         std::ofstream(std::string(name) + "_" + std::to_string(index) + ".f32", std::ios::binary)
             .write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(pixels * sizeof(Float4)));
     }
@@ -450,9 +520,10 @@ namespace val_cg {
         cmd->SetTexture(rhi::ShaderStage::Pixel, 2, dev->GetDepthTexture());
         shadows->BindShadowSRVsDeferred(cmd, 3);
         cmd->SetTexture(rhi::ShaderStage::Pixel, 6, gbuffer.ObjectId());
-        cmd->SetTexture(rhi::ShaderStage::Pixel, 7, staticIrradiance);
+        cmd->SetTexture(rhi::ShaderStage::Pixel, 7, statics.irradiance);
+        cmd->SetTexture(rhi::ShaderStage::Pixel, 8, dynamics.irradiance);
         cmd->SetSampler(rhi::ShaderStage::Pixel, 0, shadows->GetShadowSampler());
         cmd->Draw(3);
-        cmd->UnbindTextures(rhi::ShaderStage::Pixel, 0, 8);
+        cmd->UnbindTextures(rhi::ShaderStage::Pixel, 0, 9);
     }
 }

@@ -51,6 +51,8 @@ namespace val_cg {
             unsigned     giOff;
             unsigned     whiteTest;
             unsigned     skyLight;
+            math::Matrix dynamicWorld;
+            math::Float4 dynamicColor;
         };
         void UpdateParams();
         rhi::GpuBuffer* CreateGpuBuffer(size_t count, unsigned stride);   // GPU-only, zeroed
@@ -59,10 +61,14 @@ namespace val_cg {
         void CacheStaticRays();
         rhi::GpuAccelerationStructure* CreateBLAS(const LitMeshComponent& mesh);
         void BuildScene();   // TLAS with the dragon where it is now
-        void CreateIrradiance();   // everything below "rewritten every frame"
+        void CreateIrradiance();   // everything below "Rewritten every frame"
+        void ResetList(rhi::GpuBuffer* args);
+        void VoxelizeDynamic();   // the dragon and the voxels around it
         void FindLitVoxels();
         void TagVisibleVoxels();
-        void UpdateVoxels();   // new irradiance, blended into the history, then filtered
+        void UpdateVoxels();   // new irradiance, blended into the history
+        void FilterVoxels();
+        void PrintCounts();      // VAL_GI_COUNTS
         void DumpIrradiance();   // VAL_GI_DUMP
 
         Game*                      game;
@@ -93,15 +99,19 @@ namespace val_cg {
         rhi::GpuBuffer* staticRays    = nullptr;   // V * 6 * 128: packed hits
 
         // ---- Rewritten every frame ----
-        unsigned         frame            = 1;
-        rhi::GpuBuffer*  staticLight      = nullptr;   // V: colour of the voxel if the sun reaches it, otherwise 0
-        rhi::GpuBuffer*  lastFrame        = nullptr;   // V: frame of the voxel's last update
-        rhi::GpuBuffer*  updateList       = nullptr;   // voxels to update: number, highest bit = no history
-        rhi::GpuBuffer*  updateArgs       = nullptr;   // indirect dispatch: 6 faces x voxels in the list
-        rhi::GpuBuffer*  staticHistory    = nullptr;   // V * 6 float4: irradiance per face, a = 0 before the first update
-        rhi::GpuTexture* staticIrradiance = nullptr;   // filtered, N x N x 6N: the faces stacked in z, a = 0 in empty voxels
+        // The voxels of the street have a number (V of them), those of the dragon use their index in the grid (gridSize^3).
+        struct VoxelSet {
+            rhi::GpuBuffer*  lastFrame  = nullptr;   // per voxel: frame of its last update; dragon: highest bit = the sun reaches it
+            rhi::GpuBuffer*  list       = nullptr;   // voxels to update, highest bit = no history
+            rhi::GpuBuffer*  args       = nullptr;   // 13 uints: two indirect dispatches and the fresh voxels, see ResetList
+            rhi::GpuBuffer*  history    = nullptr;   // 6 float4 per voxel: irradiance per face, a = 0 before the first update
+            rhi::GpuTexture* irradiance = nullptr;   // filtered, N x N x 6N: the faces stacked in z, a = 0 in empty voxels
+        };
+        VoxelSet        statics, dynamics;
+        unsigned        frame       = 1;
+        rhi::GpuBuffer* staticLight = nullptr;   // V: colour of the voxel if the sun reaches it, otherwise 0
 
-        // ---- Only for VAL_GI_DUMP ----
+        // ---- Only for VAL_GI_DUMP and VAL_GI_COUNTS ----
         rhi::GpuBuffer* dump        = nullptr;   // float4 per pixel
         rhi::GpuBuffer* dumpStaging = nullptr;
         rhi::GpuBuffer* argsStaging = nullptr;

@@ -1,10 +1,10 @@
-// Every frame: the list of voxels that the visible pixels read.
+// Every frame: the list of street voxels that the visible pixels read.
 #include "common.h"
 
-// The list's length is the y of the thread count that the update and filter passes run with.
+// Two indirect dispatches (threads, then group size): 6 faces x voxels, and one thread per voxel. Then the fresh voxels.
 kernel void ResetList(device uint* args [[buffer(16)]]) {
-    const uint start[6] = {6, 0, 1, 6, 10, 1};   // threads: 6 faces x voxels, then the group size
-    for (uint i = 0; i < 6; i++) args[i] = start[i];
+    const uint start[13] = {6, 0, 1, 6, 10, 1,  0, 1, 1, 64, 1, 1,  0};
+    for (uint i = 0; i < 13; i++) args[i] = start[i];
 }
 
 // One thread per pixel: adds the up to 8 voxels that trilinear sampling reads there, each once per frame.
@@ -25,11 +25,6 @@ kernel void TagVisible(constant GIParams& p           [[buffer(0)]],
         const int3 coord = first + int3(i & 1, i >> 1 & 1, i >> 2);
         if (!InGrid(coord, p)) continue;
         const uint voxel = staticIndex[VoxelIndex(uint3(coord), p)];
-        if (voxel == EMPTY) continue;
-        if (atomic_load_explicit(&lastFrame[voxel], memory_order_relaxed) == p.frame) continue;   // cheaper than an exchange
-        const uint last = atomic_exchange_explicit(&lastFrame[voxel], p.frame, memory_order_relaxed);
-        if (last == p.frame) continue;
-        const uint slot = atomic_fetch_add_explicit(&args[1], 1, memory_order_relaxed);
-        list[slot] = voxel | (last + 1 == p.frame ? 0 : FRESH);
+        if (voxel != EMPTY) AddToList(voxel, lastFrame, list, args, p);
     }
 }
