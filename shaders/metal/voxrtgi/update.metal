@@ -43,7 +43,7 @@ static float4 blended(float4 history, float3 light, bool fresh, constant GIParam
 }
 
 // The street: only the dragon can have changed what a ray sees, so trace the dragon up to the cached hit.
-// Threads: ray, face, list entry.
+// Threads: ray, face, list entry. The size of a group says how many of the 128 rays are cast (time split).
 kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
                          instance_acceleration_structure tlas [[buffer(8)]],
                          const device uint*   list         [[buffer(9)]],
@@ -55,12 +55,14 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
                          const device uint*   dynamicFrame [[buffer(15)]],
                          device float4*       history      [[buffer(16)]],
                          uint3 id        [[thread_position_in_grid]],
+                         uint3 group     [[threads_per_threadgroup]],
                          uint  simd      [[simdgroup_index_in_threadgroup]],
                          uint  simdCount [[simdgroups_per_threadgroup]]) {
     const uint   voxel  = list[id.z] & ~FRESH, face = id.y, slot = voxel * 6 + face;
     const float3 origin = FaceCenter(UnpackVoxel(voxels[voxel]), face, p);
-    const float3 dir    = directions[face * RAYS + id.x].xyz;
-    const uint   cached = rays[slot * RAYS + id.x];
+    const uint   index  = FirstRay(voxel, group.x, p) + id.x;   // of the ray
+    const float3 dir    = directions[face * RAYS + index].xyz;
+    const uint   cached = rays[slot * RAYS + index];
     const float  end    = cached == NO_HIT ? p.rayLength : HitDistance(cached, p);
 
     intersector<triangle_data, instancing> tracer;
@@ -74,7 +76,7 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
     else light = staticRadiance(origin + dir * end, HitNormal(cached), p, staticIndex, staticLight);
 
     threadgroup float3 sums[RAYS / 4];   // one per SIMD group, which has at least 4 threads
-    light = groupSum(light, sums, simd, simdCount) / RAYS;
+    light = groupSum(light, sums, simd, simdCount) / group.x;
     if (id.x == 0) history[slot] = blended(history[slot], light, list[id.z] & FRESH, p);
 }
 
@@ -88,11 +90,13 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
                           const device uint*   dynamicFrame [[buffer(15)]],
                           device float4*       history      [[buffer(16)]],
                           uint3 id        [[thread_position_in_grid]],
+                          uint3 group     [[threads_per_threadgroup]],
                           uint  simd      [[simdgroup_index_in_threadgroup]],
                           uint  simdCount [[simdgroups_per_threadgroup]]) {
     const uint   voxel  = list[id.z] & ~FRESH, face = id.y, slot = voxel * 6 + face;
     const float3 origin = FaceCenter(VoxelFromIndex(voxel, p), face, p);
-    const float3 dir    = directions[face * RAYS + id.x].xyz;
+    const uint   index  = FirstRay(voxel, group.x, p) + id.x;   // of the ray
+    const float3 dir    = directions[face * RAYS + index].xyz;
 
     intersector<triangle_data, instancing> tracer;
     tracer.assume_geometry_type(geometry_type::triangle);
@@ -105,7 +109,7 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
     else light = staticRadiance(pos, StaticNormal(hit.primitive_data, dir), p, staticIndex, staticLight);
 
     threadgroup float3 sums[RAYS / 4];   // one per SIMD group, which has at least 4 threads
-    light = groupSum(light, sums, simd, simdCount) / RAYS;
+    light = groupSum(light, sums, simd, simdCount) / group.x;
     if (id.x == 0) history[slot] = blended(history[slot], light, list[id.z] & FRESH, p);
 }
 

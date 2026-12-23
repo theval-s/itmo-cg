@@ -119,6 +119,7 @@ kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
                             device atomic_uint*        lastFrame [[buffer(16)]],
                             device uint*               list      [[buffer(17)]],
                             device atomic_uint*        args      [[buffer(18)]],
+                            device uint*               freshList [[buffer(19)]],
                             uint id [[thread_position_in_grid]]) {
     const uint3 t = triangles[id];
     const float3 a = (float4(vertices[t.x].position, 1) * p.dynamicWorld).xyz;
@@ -128,5 +129,5 @@ kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
     for (uint z = tri.lo.z; z <= tri.hi.z; z++)
         for (uint y = tri.lo.y; y <= tri.hi.y; y++)
             for (uint x = tri.lo.x; x <= tri.hi.x; x++)
-                if (Overlaps(tri, uint3(x, y, z))) AddToList(VoxelIndex(uint3(x, y, z), p), lastFrame, list, args, p);
+                if (Overlaps(tri, uint3(x, y, z))) AddToList(VoxelIndex(uint3(x, y, z), p), lastFrame, list, freshList, args, p);
 }

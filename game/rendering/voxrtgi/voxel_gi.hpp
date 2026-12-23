@@ -26,6 +26,7 @@ namespace val_cg {
         bool     enabled   = true;    // VAL_GI=0: constant ambient light
         bool     whiteTest = false;   // VAL_GI_WHITE=1: every correct ray returns 1, so all irradiance must be 1
         bool     skyLight  = true;    // VAL_GI_SKY=0: rays that hit nothing return 0, like the paper (D21)
+        unsigned raysPerFrame = 128;  // VAL_GI_RAYS: rays per voxel face and frame, 128, 64, 32 or 16
 
     private:
         // Mirrors GIParams in shaders/metal/voxrtgi/common.h.
@@ -53,6 +54,8 @@ namespace val_cg {
             unsigned     skyLight;
             math::Matrix dynamicWorld;
             math::Float4 dynamicColor;
+            unsigned     raysPerFrame;
+            unsigned     padding[3];
         };
         void UpdateParams();
         rhi::GpuBuffer* CreateGpuBuffer(size_t count, unsigned stride);   // GPU-only, zeroed
@@ -67,6 +70,8 @@ namespace val_cg {
         void FindLitVoxels();
         void TagVisibleVoxels();
         void UpdateVoxels();   // new irradiance, blended into the history
+        struct VoxelSet;
+        void CastRays(const VoxelSet& set);   // time split: raysPerFrame rays per face, all 128 for fresh voxels
         void FilterVoxels();
         void PrintCounts();      // VAL_GI_COUNTS
         void DumpIrradiance();   // VAL_GI_DUMP
@@ -103,7 +108,8 @@ namespace val_cg {
         struct VoxelSet {
             rhi::GpuBuffer*  lastFrame  = nullptr;   // per voxel: frame of its last update; dragon: highest bit = the sun reaches it
             rhi::GpuBuffer*  list       = nullptr;   // voxels to update, highest bit = no history
-            rhi::GpuBuffer*  args       = nullptr;   // 13 uints: two indirect dispatches and the fresh voxels, see ResetList
+            rhi::GpuBuffer*  freshList  = nullptr;   // those of them without history
+            rhi::GpuBuffer*  args       = nullptr;   // 18 uints: three indirect dispatches, see ResetList
             rhi::GpuBuffer*  history    = nullptr;   // 6 float4 per voxel: irradiance per face, a = 0 before the first update
             rhi::GpuTexture* irradiance = nullptr;   // filtered, N x N x 6N: the faces stacked in z, a = 0 in empty voxels
         };

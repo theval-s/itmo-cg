@@ -27,8 +27,8 @@ namespace val_cg {
         constexpr char TAG_SHADER[]        = "./shaders/metal/voxrtgi/tag.metal";
         constexpr char UPDATE_SHADER[]     = "./shaders/metal/voxrtgi/update.metal";
 
-        // VoxelSet::args, see ResetList in tag.metal: 0 = one thread per ray, VOXEL_ARGS = one per voxel
-        constexpr unsigned ARGS = 13, VOXEL_ARGS = 6 * sizeof(unsigned);
+        // VoxelSet::args, see ResetList in tag.metal: 0 = one thread per ray, VOXEL_ARGS = one per voxel, FRESH_ARGS = all rays of the fresh ones
+        constexpr unsigned ARGS = 18, VOXEL_ARGS = 6 * sizeof(unsigned), FRESH_ARGS = 12 * sizeof(unsigned);
 
         constexpr unsigned MASK_STATIC = 1, MASK_DYNAMIC = 2;   // same in common.h
 
@@ -73,6 +73,9 @@ namespace val_cg {
         if (const char* v = std::getenv("VAL_GI"))       enabled   = std::atoi(v) != 0;
         if (const char* v = std::getenv("VAL_GI_WHITE")) whiteTest = std::atoi(v) != 0;
         if (const char* v = std::getenv("VAL_GI_SKY"))   skyLight  = std::atoi(v) != 0;
+        if (const char* v = std::getenv("VAL_GI_RAYS"))  raysPerFrame = static_cast<unsigned>(std::atoi(v));
+        if (raysPerFrame != 128 && raysPerFrame != 64 && raysPerFrame != 32 && raysPerFrame != 16)
+            throw std::runtime_error("VAL_GI_RAYS must be 128, 64, 32 or 16");
 
         staticBLAS  = CreateBLAS(*scene);
         dynamicBLAS = CreateBLAS(*dynamicModel);
@@ -293,6 +296,7 @@ namespace val_cg {
         p.skyLight      = skyLight;
         p.dynamicWorld  = dynamicModel->GetWorldMatrix().Transpose();
         p.dynamicColor  = dynamicModel->DiffuseColor();
+        p.raysPerFrame  = raysPerFrame;
         paramsCB->Update(&p, sizeof(p));
     }
 
@@ -335,6 +339,7 @@ namespace val_cg {
             const size_t count = set == &statics ? voxelCount : size_t(gridSize) * gridSize * gridSize;
             set->lastFrame  = CreateGpuBuffer(count, sizeof(unsigned));
             set->list       = CreateGpuBuffer(count, sizeof(unsigned));
+            set->freshList  = CreateGpuBuffer(count, sizeof(unsigned));
             set->args       = CreateGpuBuffer(ARGS, sizeof(unsigned));
             set->history    = CreateGpuBuffer(count * FACES, sizeof(Float4));
             set->irradiance = dev->CreateTexture(td);
@@ -360,8 +365,9 @@ namespace val_cg {
         cmd->SetComputeUAV(0, dynamics.lastFrame);
         cmd->SetComputeUAV(1, dynamics.list);
         cmd->SetComputeUAV(2, dynamics.args);
+        cmd->SetComputeUAV(3, dynamics.freshList);
         cmd->DispatchThreads(dynamicModel->IndexCount() / 3, 1, 1, 64, 1, 1);
-        cmd->UnbindComputeUAVs(0, 3);
+        cmd->UnbindComputeUAVs(0, 4);
     }
 
     void VoxelGI::FindLitVoxels() {
@@ -391,10 +397,20 @@ namespace val_cg {
         cmd->SetComputeUAV(0, statics.lastFrame);
         cmd->SetComputeUAV(1, statics.list);
         cmd->SetComputeUAV(2, statics.args);
+        cmd->SetComputeUAV(3, statics.freshList);
         cmd->SetTexture(CS, 0, dev->GetDepthTexture());
         cmd->SetTexture(CS, 1, game->GetRenderingSystem()->GetGBuffer().ObjectId());
         cmd->DispatchThreads(game->GetWidth(), game->GetHeight(), 1, 8, 8, 1);
-        cmd->UnbindComputeUAVs(0, 3);
+        cmd->UnbindComputeUAVs(0, 4);
+    }
+
+    void VoxelGI::CastRays(const VoxelSet& set) {
+        auto* cmd = game->GetCommandList();
+        cmd->SetBufferSRV(rhi::ShaderStage::Compute, 1, set.list);
+        cmd->DispatchThreadsIndirect(set.args);
+        if (raysPerFrame == RAYS) return;
+        cmd->SetBufferSRV(rhi::ShaderStage::Compute, 1, set.freshList);   // once more with all rays, overwrites them
+        cmd->DispatchThreadsIndirect(set.args, FRESH_ARGS);
     }
 
     void VoxelGI::UpdateVoxels() {
@@ -402,7 +418,6 @@ namespace val_cg {
         auto* dev = game->GetDevice();
         auto* cmd = game->GetCommandList();
         cmd->SetAccelerationStructure(CS, 0, tlas);
-        cmd->SetBufferSRV(CS, 1, statics.list);
         cmd->SetBufferSRV(CS, 2, staticVoxels);
         cmd->SetBufferSRV(CS, 3, rayDirections);
         cmd->SetBufferSRV(CS, 4, staticRays);
@@ -411,13 +426,12 @@ namespace val_cg {
         cmd->SetBufferSRV(CS, 7, dynamics.lastFrame);
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "UpdateStatic", CS));
         cmd->SetComputeUAV(0, statics.history);
-        cmd->DispatchThreadsIndirect(statics.args);
+        CastRays(statics);
         cmd->TimeMark("update static");
 
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "UpdateDynamic", CS));
-        cmd->SetBufferSRV(CS, 1, dynamics.list);
         cmd->SetComputeUAV(0, dynamics.history);
-        cmd->DispatchThreadsIndirect(dynamics.args);
+        CastRays(dynamics);
         cmd->TimeMark("update dynamic");
         cmd->UnbindComputeUAVs(0, 1);
         cmd->UnbindTextures(CS, 0, 8);
@@ -453,7 +467,7 @@ namespace val_cg {
             unsigned args[ARGS];
             game->GetCommandList()->CopyBuffer(argsStaging, set->args);
             argsStaging->Readback(args, sizeof(args));
-            std::cout << (set == &statics ? ": street " : ", dragon ") << args[2] << " voxels, " << args[12] << " fresh";
+            std::cout << (set == &statics ? ": street " : ", dragon ") << args[2] << " voxels, " << args[14] << " fresh";
         }
         std::cout << "\n";
     }
