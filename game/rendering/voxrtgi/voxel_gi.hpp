@@ -6,6 +6,7 @@ namespace val_cg {
     class Game;
     class SceneComponent;
     class LitModelComponent;
+    class LitMeshComponent;
     class DirectionalLightComponent;
 
     // Voxel ray-traced global illumination (CGF 2024, "Dynamic Voxel-Based Global Illumination").
@@ -19,7 +20,7 @@ namespace val_cg {
         void Lighting();
 
         math::Float3 skyColor{0.45f, 0.6f, 0.9f};
-        unsigned view = 0;
+        unsigned view = 0;   // VAL_GI_VIEW: 0 = final image, others in debug.metal
 
     private:
         // Mirrors GIParams in shaders/metal/voxrtgi/common.h.
@@ -38,6 +39,8 @@ namespace val_cg {
             unsigned     debugView;
         };
         void UpdateParams();
+        rhi::GpuAccelerationStructure* CreateBLAS(const LitMeshComponent& mesh);
+        void BuildScene();   // TLAS with the dragon where it is now
 
         Game*                      game;
         SceneComponent*            scene;
@@ -46,5 +49,10 @@ namespace val_cg {
 
         rhi::GpuBuffer*   paramsCB     = nullptr;
         rhi::GpuPipeline* lightingPipe = nullptr;
+        rhi::GpuPipeline* debugPipe    = nullptr;
+
+        rhi::GpuAccelerationStructure* staticBLAS  = nullptr;
+        rhi::GpuAccelerationStructure* dynamicBLAS = nullptr;
+        rhi::GpuAccelerationStructure* tlas        = nullptr;
     };
 }
