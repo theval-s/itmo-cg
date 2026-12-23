@@ -96,7 +96,7 @@ namespace val_cg {
 
         // Pull the light eye back beyond the cascade so tall casters between the
         // light and the slice still write into the depth map.
-        constexpr float CAM_FAR    = SHADOW_FAR;
+        constexpr float CAM_FAR    = 100.f;   // the camera's real far plane, see CameraComponent
         constexpr float backExtend = 50.f;
 
         float prevSplit = 0.001f;
