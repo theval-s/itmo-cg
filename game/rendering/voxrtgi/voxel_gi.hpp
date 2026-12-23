@@ -26,7 +26,7 @@ namespace val_cg {
         bool     enabled   = true;    // VAL_GI=0: constant ambient light
         bool     whiteTest = false;   // VAL_GI_WHITE=1: every correct ray returns 1, so all irradiance must be 1
         bool     skyLight  = true;    // VAL_GI_SKY=0: rays that hit nothing return 0, like the paper (D21)
-        unsigned raysPerFrame = 128;  // VAL_GI_RAYS: rays per voxel face and frame, 128, 64, 32 or 16
+        unsigned raysPerFrame = 32;   // VAL_GI_RAYS: rays per voxel face and frame, 128 (all), 64, 32 or 16
 
     private:
         // Mirrors GIParams in shaders/metal/voxrtgi/common.h.
