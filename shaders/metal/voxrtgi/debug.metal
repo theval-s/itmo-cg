@@ -57,7 +57,10 @@ static float3 Reference(float3 worldPos, float3 normal, uint2 px, constant GIPar
         const float3 dir = sqrt(u.x) * (cos(angle) * t + sin(angle) * b) + sqrt(1 - u.x) * normal;
         const ray r(worldPos + normal * 0.02f, dir);
         const auto hit = nearest.intersect(r, tlas, MASK_STATIC);
-        if (hit.type == intersection_type::none) continue;
+        if (hit.type == intersection_type::none) {
+            sum += Sky(dir, p);
+            continue;
+        }
         float3 n = UnpackNormal(*(const device uint*)hit.primitive_data);
         if (dot(n, dir) > 0) n = -n;
         const float sun = dot(n, p.sunDir.xyz);

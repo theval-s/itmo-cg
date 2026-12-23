@@ -103,6 +103,9 @@ inline float3 HitNormal(uint hit)                         { return OctDecode(unp
 // ---- Light arriving at the voxels ----
 constant uint FRESH = 0x80000000;   // in the update list: the voxel has no value from the previous frame
 
+// Light of a ray that hits nothing. Only above the horizon: rays that start under the street leave through its open underside.
+inline float3 Sky(float3 dir, constant GIParams& p) { return p.skyLight && dir.y > 0 ? p.skyColor.rgb : 0; }
+
 // Light arriving at a surface: the 3 faces its normal looks at, weighted with n^2 (adds up to 1).
 inline float3 Irradiance(float3 worldPos, float3 normal, texture3d<float> irradiance, constant GIParams& p) {
     constexpr sampler linear(filter::linear);

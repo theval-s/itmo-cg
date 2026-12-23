@@ -4,7 +4,7 @@
 // Light that one cached ray brings to the face. Rays are cosine-distributed, so all count the same (D1).
 static float3 rayRadiance(uint hit, float3 origin, float3 dir, constant GIParams& p,
                           const device uint* staticIndex, const device uint* light) {
-    if (hit == NO_HIT) return p.whiteTest ? 1 : p.skyLight ? p.skyColor.rgb : 0;
+    if (hit == NO_HIT) return p.whiteTest ? 1 : Sky(dir, p);
     const int3 coord = VoxelAt(origin + dir * HitDistance(hit, p), p);
     const uint voxel = InGrid(coord, p) ? staticIndex[VoxelIndex(uint3(coord), p)] : EMPTY;
     if (voxel == EMPTY) return 0;
