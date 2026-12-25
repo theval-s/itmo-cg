@@ -85,7 +85,7 @@ namespace val_cg {
         tlas        = dev->CreateTLAS(2);
 
         if (const char* v = std::getenv("VAL_GI_VOXELS")) gridSize = static_cast<unsigned>(std::atoi(v));
-        if (gridSize < 8 || gridSize > 128) throw std::runtime_error("VAL_GI_VOXELS must be 8 to 128");
+        if (gridSize < 8 || gridSize > 256) throw std::runtime_error("VAL_GI_VOXELS must be 8 to 256");
         dispatchCB = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(unsigned), /*dynamic*/true});
         VoxelizeStatic();
         CacheStaticRays();
