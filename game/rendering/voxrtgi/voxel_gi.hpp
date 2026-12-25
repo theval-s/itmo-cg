@@ -28,6 +28,7 @@ namespace val_cg {
         bool     whiteTest = false;   // VAL_GI_WHITE=1: every correct ray returns 1, so all irradiance must be 1
         bool     skyLight  = true;    // VAL_GI_SKY=0: rays that hit nothing return 0, like the paper (D21)
         unsigned GridSize() const { return gridSize; }
+        bool TemporalDistribution() const { return raysPerFrame < RAYS; }   // a face casts its rays over several frames
         struct MemoryUse { const char* name; size_t bytes; };
         std::vector<MemoryUse> memory;   // GPU memory by purpose, filled by Initialize
         unsigned raysPerFrame = 32;   // VAL_GI_RAYS: rays per voxel face and frame, 128 (all), 64, 32 or 16

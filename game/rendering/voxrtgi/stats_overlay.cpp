@@ -108,7 +108,7 @@ namespace val_cg {
             return 0.0;
         };
         Clear();
-        Print("%u^3 voxels, %u rays per voxel face", gi->GridSize(), gi->raysPerFrame);
+        Print("%u^3 voxels, %u rays per face%s", gi->GridSize(), gi->raysPerFrame, gi->TemporalDistribution() ? " (TD)" : "");
         Print("");
         Print("%-28s %8s", "GPU time", "ms");
         double sum = 0;

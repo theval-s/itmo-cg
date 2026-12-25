@@ -71,7 +71,8 @@ namespace val_cg {
     }
 
     void ViewSwitcher::ShowTitle() const {
-        game->Name = std::string("VoxRTGI - ") + VIEWS[current].name + " - " + std::to_string(gi->raysPerFrame) + " rays";
+        game->Name = std::string("VoxRTGI - ") + VIEWS[current].name + " - " + std::to_string(gi->raysPerFrame) + " rays"
+                   + (gi->TemporalDistribution() ? " (TD)" : "");
         game->GetDisplay().SetTitle(game->Name.c_str());
     }
 }
