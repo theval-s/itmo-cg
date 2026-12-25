@@ -48,6 +48,8 @@ namespace val_cg::rhi::metal {
 
         CommandList* GetCommandList() override { return commandList.get(); }
 
+        size_t AllocatedBytes() const override;
+
         int Width()  const override { return width; }
         int Height() const override { return height; }
 

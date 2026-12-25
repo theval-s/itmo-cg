@@ -55,6 +55,9 @@ namespace val_cg::rhi {
         // ---- Per-frame command recording ----
         virtual CommandList* GetCommandList() = 0;
 
+        // GPU memory of all resources, 0 = unknown.
+        virtual size_t AllocatedBytes() const { return 0; }
+
         virtual int Width()  const = 0;
         virtual int Height() const = 0;
     };

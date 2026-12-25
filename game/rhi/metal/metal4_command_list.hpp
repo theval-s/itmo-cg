@@ -65,6 +65,7 @@ namespace val_cg::rhi::metal {
         void UnbindComputeUAVs(unsigned slot, int count) override;
 
         void TimeMark(const char* name) override;
+        void EnablePassTimers() override { timePasses = true; }
         const std::vector<PassTime>& PassTimes() const override { return passTimes; }
 
     private:

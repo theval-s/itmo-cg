@@ -79,6 +79,7 @@ namespace val_cg::rhi {
         // ---- GPU timers ----
         // Everything since the previous mark was `name` (a string literal). Ends the current encoder.
         virtual void TimeMark(const char* name) {}
+        virtual void EnablePassTimers() {}   // from the next frame on, same as VAL_TIMERS=1 without printing
         // The newest finished frame: one entry per mark name, then "frame" = the whole GPU frame.
         virtual const std::vector<PassTime>& PassTimes() const {
             static const std::vector<PassTime> none;

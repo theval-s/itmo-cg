@@ -611,6 +611,8 @@ namespace val_cg::rhi::metal {
         if (scratch) scratch->release();
     }
 
+    size_t MetalDevice::AllocatedBytes() const { return device->currentAllocatedSize(); }
+
     void MetalDevice::Present() {
         commandList->EndFrame();
     }
