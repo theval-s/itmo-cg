@@ -33,7 +33,7 @@ namespace val_cg {
 
     ViewSwitcher::ViewSwitcher(Game* game, VoxelGI* gi, MovingModelComponent* dragon)
         : GameComponent(game), gi(gi), dragon(dragon) {
-        std::cout << "[views] left / right = all views, R = rays per frame, P = stop the dragon\n";
+        std::cout << "[views] left / right = all views, R = rays per frame, P = stop the dragon, O = times and memory\n";
         for (int i = 0; i < 10; i++) std::cout << "  " << (i + 1) % 10 << "  " << VIEWS[i].name << "\n";
     }
 

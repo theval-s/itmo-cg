@@ -18,6 +18,7 @@
 #include "rendering/voxrtgi/voxel_gi.hpp"
 #include "rendering/voxrtgi/benchmark.hpp"
 #include "rendering/voxrtgi/view_switcher.hpp"
+#include "rendering/voxrtgi/stats_overlay.hpp"
 #include "game/game.hpp"
 #include "game/components/paddle_component.hpp"
 #include <random>
@@ -165,7 +166,11 @@ void GenerateVoxRTGI(val_cg::Game* game) {
     auto* gi = new val_cg::VoxelGI(game, scene, dragon, sun);
     game->SetVoxelGI(gi);
     if (std::getenv("VAL_BENCH")) game->AddComponent(new val_cg::Benchmark(game));
-    else game->AddComponent(new val_cg::ViewSwitcher(game, gi, dragon));
+    else
+    {
+        game->AddComponent(new val_cg::ViewSwitcher(game, gi, dragon));
+        game->AddComponent(new val_cg::StatsOverlay(game, gi));
+    }
 }
 
 // Lab selection: `./itmo_cg.exe <lab>` or env ITMO_LAB=<lab>; default is 8.

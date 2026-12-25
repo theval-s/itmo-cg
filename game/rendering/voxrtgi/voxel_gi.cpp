@@ -79,17 +79,27 @@ namespace val_cg {
         if (raysPerFrame != 128 && raysPerFrame != 64 && raysPerFrame != 32 && raysPerFrame != 16)
             throw std::runtime_error("VAL_GI_RAYS must be 128, 64, 32 or 16");
 
+        size_t before = dev->AllocatedBytes();
+        auto addMemory = [&](const char* name) {
+            const size_t now = dev->AllocatedBytes();
+            memory.push_back({name, now - before});
+            before = now;
+        };
         staticBLAS  = CreateBLAS(*scene);
         dynamicBLAS = CreateBLAS(*dynamicModel);
         dynamicBox  = dynamicModel->LocalBounds();
         tlas        = dev->CreateTLAS(2);
+        addMemory("ray scene (BLAS, TLAS)");
 
         if (const char* v = std::getenv("VAL_GI_VOXELS")) gridSize = static_cast<unsigned>(std::atoi(v));
         if (gridSize < 8 || gridSize > 256) throw std::runtime_error("VAL_GI_VOXELS must be 8 to 256");
         dispatchCB = dev->CreateBuffer({rhi::BufferType::Constant, sizeof(unsigned), /*dynamic*/true});
         VoxelizeStatic();
+        addMemory("voxel grid, load buffers");
         CacheStaticRays();
+        addMemory("street ray cache");
         CreateIrradiance();
+        addMemory("light in the voxels");
     }
 
     rhi::GpuBuffer* VoxelGI::CreateGpuBuffer(size_t count, unsigned stride) {
