@@ -1,4 +1,4 @@
-// Minimal DDS reader: 2D BC7 textures with mips, which is all the Bistro colour maps use.
+// DDS files through tinyddsloader: 2D BC7 textures with mips, which is all the Bistro colour maps use.
 #pragma once
 #include <cstddef>
 #include <string>
@@ -15,7 +15,7 @@ namespace val_cg::image {
         bool Empty() const { return data.empty(); }
     };
 
-    // Returns an empty image if the file is missing or isn't BC7.
+    // Returns an empty image if the file is missing, broken or not BC7.
     DdsImage LoadDdsBC7(const std::string& path);
 
 }
