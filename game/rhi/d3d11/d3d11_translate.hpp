@@ -11,6 +11,7 @@ namespace val_cg::rhi::d3d11 {
     inline DXGI_FORMAT ToDXGI(TextureFormat f) {
         switch (f) {
             case TextureFormat::RGBA8_UNORM:  return DXGI_FORMAT_R8G8B8A8_UNORM;
+            case TextureFormat::RGBA8_SRGB:   return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
             case TextureFormat::BGRA8_UNORM:  return DXGI_FORMAT_B8G8R8A8_UNORM;
             case TextureFormat::RGBA16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
             case TextureFormat::R32_FLOAT:    return DXGI_FORMAT_R32_FLOAT;

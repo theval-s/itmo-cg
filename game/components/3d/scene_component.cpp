@@ -3,6 +3,8 @@
 #include "rendering/gbuffer.hpp"
 #include "shadow_map_component.hpp"
 #include "utils/dds_loader.hpp"
+#include "utils/image_loader.hpp"
+#include <assimp/GltfMaterial.h>
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
@@ -35,14 +37,14 @@ namespace val_cg {
         }
     }
 
-    SceneComponent::SceneComponent(Game* game, const std::string& objPath, const std::string& textureDir,
-                                   const std::string& cachePath)
+    SceneComponent::SceneComponent(Game* game, const std::string& modelPath, const std::string& textureDir,
+                                   const std::string& cachePath, float scale)
         : MeshComponent(game), LitMeshComponent(game), textureDir(textureDir)
     {
         if (!ReadCache(cachePath))
         {
-            std::cout << "[scene] importing " << objPath << " (slow, only once)\n";
-            Import(objPath);
+            std::cout << "[scene] importing " << modelPath << " (slow, only once)\n";
+            Import(modelPath, scale);
             WriteCache(cachePath);
         }
         BoundingBox::CreateFromPoints(bounds, vertices.size(), &vertices[0].position, sizeof(Vertex));
@@ -51,13 +53,13 @@ namespace val_cg {
                   << submeshes.size() << " submeshes\n";
     }
 
-    void SceneComponent::Import(const std::string& objPath) {
+    void SceneComponent::Import(const std::string& modelPath, float scale) {
         Assimp::Importer importer;
-        const aiScene* scene = importer.ReadFile(objPath,
+        const aiScene* scene = importer.ReadFile(modelPath,
             aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_PreTransformVertices |
             aiProcess_FlipUVs | aiProcess_GenSmoothNormals);
         if (!scene || !scene->HasMeshes())
-            throw std::runtime_error("failed to load " + objPath + ": " + importer.GetErrorString());
+            throw std::runtime_error("failed to load " + modelPath + ": " + importer.GetErrorString());
 
         points.clear();
         indices.clear();
@@ -66,6 +68,8 @@ namespace val_cg {
             Material mat;
             const std::string name = scene->mMaterials[i]->GetName().C_Str();
             mat.alphaTest = name.find("Foliage") != std::string::npos || name.find("MASKED") != std::string::npos;
+            if (aiString mode; scene->mMaterials[i]->Get(AI_MATKEY_GLTF_ALPHAMODE, mode) == AI_SUCCESS)
+                mat.alphaTest = mode == aiString("MASK");
             aiString file;
             if (scene->mMaterials[i]->GetTexture(aiTextureType_DIFFUSE, 0, &file) == AI_SUCCESS)
             {
@@ -87,7 +91,7 @@ namespace val_cg {
                 const auto& n = mesh->mNormals[i];
                 const Float2 uv = mesh->HasTextureCoords(0)
                     ? Float2{mesh->mTextureCoords[0][i].x, mesh->mTextureCoords[0][i].y} : Float2{0.f, 0.f};
-                vertices.push_back({{p.x, p.y, p.z}, {n.x, n.y, n.z}, uv});
+                vertices.push_back({{p.x * scale, p.y * scale, p.z * scale}, {n.x, n.y, n.z}, uv});
             }
             Submesh sub;
             sub.firstIndex = static_cast<unsigned>(indices.size());
@@ -135,6 +139,29 @@ namespace val_cg {
         if (!f) std::cerr << "[scene] couldn't write the cache " << path << "\n";
     }
 
+    rhi::GpuTexture* SceneComponent::LoadTexture(const std::string& path) const {
+        rhi::TextureDesc td;
+        if (path.ends_with(".dds"))
+        {
+            const auto img = image::LoadDdsBC7(path);
+            if (img.Empty()) return nullptr;
+            td.width       = img.width;
+            td.height      = img.height;
+            td.mipLevels   = img.mipLevels;
+            td.format      = rhi::TextureFormat::BC7_SRGB;
+            td.initialData = img.data.data();
+            return game->GetDevice()->CreateTexture(td);
+        }
+        auto img = image::LoadRGBA8(path.c_str());
+        if (img.Empty()) return nullptr;
+        td.width       = img.width;
+        td.height      = img.height;
+        td.mipLevels   = image::AddMips(img);
+        td.format      = rhi::TextureFormat::RGBA8_SRGB;
+        td.initialData = img.pixels.data();
+        return game->GetDevice()->CreateTexture(td);
+    }
+
     void SceneComponent::Initialize() {
         auto* dev = game->GetDevice();
         vb = dev->CreateBuffer({rhi::BufferType::Vertex, sizeof(Vertex) * vertices.size()}, vertices.data());
@@ -156,16 +183,7 @@ namespace val_cg {
                 mat.texture = it->second;
                 continue;
             }
-            if (const auto img = image::LoadDdsBC7(textureDir + "/" + mat.textureFile); !img.Empty())
-            {
-                rhi::TextureDesc td;
-                td.width       = img.width;
-                td.height      = img.height;
-                td.mipLevels   = img.mipLevels;
-                td.format      = rhi::TextureFormat::BC7_SRGB;
-                td.initialData = img.data.data();
-                mat.texture = dev->CreateTexture(td);
-            }
+            if (auto* texture = LoadTexture(textureDir + "/" + mat.textureFile)) mat.texture = texture;
             loaded[mat.textureFile] = mat.texture;
         }
 

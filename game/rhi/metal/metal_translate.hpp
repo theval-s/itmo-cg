@@ -14,6 +14,7 @@ namespace val_cg::rhi::metal {
     inline MTL::PixelFormat ToMTL(TextureFormat f) {
         switch (f) {
             case TextureFormat::RGBA8_UNORM:  return MTL::PixelFormatRGBA8Unorm;
+            case TextureFormat::RGBA8_SRGB:   return MTL::PixelFormatRGBA8Unorm_sRGB;
             case TextureFormat::BGRA8_UNORM:  return MTL::PixelFormatBGRA8Unorm;
             case TextureFormat::RGBA16_FLOAT: return MTL::PixelFormatRGBA16Float;
             case TextureFormat::R32_FLOAT:    return MTL::PixelFormatR32Float;

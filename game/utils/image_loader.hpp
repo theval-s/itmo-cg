@@ -27,4 +27,7 @@ namespace val_cg::image {
     // 8-bit single channel (stb converts colour to luminance). Matches the WIC GUID_WICPixelFormat8bppGray
     Image LoadGray8(const char* path);
 
+    // Adds all mips of an RGBA8 colour image behind its pixels, tightly packed, largest first. Returns the number of levels.
+    int AddMips(Image& img);
+
 }

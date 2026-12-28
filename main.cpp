@@ -22,6 +22,7 @@
 #include "rendering/voxrtgi/stats_overlay.hpp"
 #include "game/game.hpp"
 #include "game/components/paddle_component.hpp"
+#include <algorithm>
 #include <random>
 #include <cstdlib>
 #include <string>
@@ -131,57 +132,91 @@ void GenerateKatamari(val_cg::Game* game, int lab) {
     }
 }
 
-// More dragons for the thesis scene (key M): smaller, in the air above the street.
-std::vector<val_cg::MovingModelComponent*> CopyDragons(val_cg::MovingModelComponent* first) {
-    using namespace val_cg::math;
-    const struct { Vector3 from, to; Float3 color; } flights[val_cg::VoxelGI::MAX_DYNAMIC - 1] = {
-        {{-9.f, 13.f, 7.f},   {13.f, 13.f, 15.f},  {0.9f, 0.9f, 0.9f}},
-        {{13.f, 17.f, 18.f},  {-4.f, 17.f, 11.f},  {0.08f, 0.2f, 0.9f}},
-        {{-14.f, 5.f, 0.f},   {-4.f, 5.f, 12.f},   {0.95f, 0.7f, 0.05f}},
-        {{-3.f, 9.f, 6.f},    {12.f, 9.f, 10.f},   {0.1f, 0.7f, 0.15f}},
-        {{13.f, 13.f, 20.f},  {-2.f, 13.f, 16.f},  {0.6f, 0.1f, 0.8f}},
-        {{-15.f, 10.f, -6.f}, {-9.f, 11.f, 3.f},   {0.05f, 0.7f, 0.8f}},
-        {{12.f, 17.f, 13.f},  {-8.f, 15.f, 5.f},   {0.95f, 0.35f, 0.05f}},
+// What the GI scene consists of. Another scene needs one more entry in GIScenes().
+struct GIScene {
+    struct Flight {
+        val_cg::math::Vector3 from, to;
+        val_cg::math::Float3  color;
     };
-    std::vector dragons{first};
-    for (const auto& f : flights)
-    {
-        const float yaw = -0.25f - std::atan2(f.to.z - f.from.z, f.to.x - f.from.x);   // looks where it flies
-        dragons.push_back(first->Copy(f.from, f.to, yaw, 3.f, f.color));
-    }
-    return dragons;
+    const char *name, *model, *textures;
+    const char* cache;        // written at the first start
+    float       scale;        // the scene should be about 100 units long: shadows, camera and dragon are made for that
+    val_cg::math::Float3  sun;
+    val_cg::math::Vector3 eye, target;
+    val_cg::math::Vector3 dragonFrom, dragonTo;
+    float dragonYaw, dragonScale;
+    float copyScale;
+    std::vector<Flight> copies;   // more dragons (key M), up to seven
+};
+
+const std::vector<GIScene>& GIScenes() {
+    using namespace val_cg::math;
+    static const std::vector<GIScene> scenes = {
+        {
+            "bistro", "./models/voxrtgi/bistro/exterior_scaled_3_tunnel_cover_cut.obj", "./models/voxrtgi/bistro/Textures",
+            "./models/voxrtgi/bistro.bin", 1.f,
+            {-0.53f, 0.63f, 0.56f},
+            {-23.6f, 10.f, -5.9f}, {5.f, 3.f, 15.f},
+            {-12.5f, 0.75f, 9.6f}, {34.2f, 0.75f, 27.9f}, -0.2f * PI, 7.5f,
+            3.f,   // in the air above the street
+            {
+                {{-9.f, 13.f, 7.f},   {13.f, 13.f, 15.f},  {0.9f, 0.9f, 0.9f}},
+                {{13.f, 17.f, 18.f},  {-4.f, 17.f, 11.f},  {0.08f, 0.2f, 0.9f}},
+                {{-14.f, 5.f, 0.f},   {-4.f, 5.f, 12.f},   {0.95f, 0.7f, 0.05f}},
+                {{-3.f, 9.f, 6.f},    {12.f, 9.f, 10.f},   {0.1f, 0.7f, 0.15f}},
+                {{13.f, 13.f, 20.f},  {-2.f, 13.f, 16.f},  {0.6f, 0.1f, 0.8f}},
+                {{-15.f, 10.f, -6.f}, {-9.f, 11.f, 3.f},   {0.05f, 0.7f, 0.8f}},
+                {{12.f, 17.f, 13.f},  {-8.f, 15.f, 5.f},   {0.95f, 0.35f, 0.05f}},
+            },
+        },
+        {
+            "sponza", "./models/voxrtgi/sponza/Sponza.gltf", "./models/voxrtgi/sponza",
+            "./models/voxrtgi/sponza.bin", 3.f,
+            {0.3f, 0.94f, 0.13f},
+            {16.f, 13.f, 0.f}, {-30.f, 3.f, 0.f},
+            {-20.f, -0.2f, 0.f}, {8.f, -0.2f, 0.f}, -0.25f, 4.f,
+            2.f,   // in the air above the courtyard
+            {
+                {{-24.f, 12.f, -3.f}, {8.f, 12.f, -3.f},  {0.9f, 0.9f, 0.9f}},
+                {{6.f, 17.f, 3.f},    {-24.f, 17.f, 3.f}, {0.08f, 0.2f, 0.9f}},
+                {{-22.f, 9.f, 3.f},   {6.f, 9.f, 3.f},    {0.95f, 0.7f, 0.05f}},
+            },
+        },
+    };
+    return scenes;
 }
 
-// Thesis scene: the Bistro street with moving dragons, lit by the sun and voxel ray-traced GI.
-void GenerateVoxRTGI(val_cg::Game* game) {
+// Thesis scene with moving dragons, lit by the sun and voxel ray-traced GI.
+void GenerateVoxRTGI(val_cg::Game* game, const GIScene& s) {
     using namespace val_cg::math;
 
-    auto* sun = new val_cg::DirectionalLightComponent(game, {-0.53f, 0.63f, 0.56f}, {4.f, 3.7f, 3.2f});
+    auto* sun = new val_cg::DirectionalLightComponent(game, s.sun, {4.f, 3.7f, 3.2f});
     game->AddLight(sun);
     auto* shadows = new val_cg::ShadowMapComponent(game, sun);
     shadows->SetRange(120.f, 200.f, 100.f);
     game->SetShadowManager(shadows);
 
-    auto* scene = game->AddComponent(new val_cg::SceneComponent(game,
-        "./models/voxrtgi/bistro/exterior_scaled_3_tunnel_cover_cut.obj",
-        "./models/voxrtgi/bistro/Textures", "./models/voxrtgi/bistro.bin"));
-    auto* dragon = game->AddComponent(new val_cg::MovingModelComponent(game,
+    auto* scene = game->AddComponent(new val_cg::SceneComponent(game, s.model, s.textures, s.cache, s.scale));
+    std::vector dragons{game->AddComponent(new val_cg::MovingModelComponent(game,
         "./models/voxrtgi/dragon/dragon_uv_manual_add_2.obj",
-        Vector3{-12.5f, 0.75f, 9.6f}, Vector3{34.2f, 0.75f, 27.9f},
-        -0.2f * PI, 7.5f, 20.f, {0.9f, 0.08f, 0.06f}));
+        s.dragonFrom, s.dragonTo, s.dragonYaw, s.dragonScale, 20.f, {0.9f, 0.08f, 0.06f}))};
+    for (const auto& f : s.copies)
+    {
+        const float yaw = -0.25f - std::atan2(f.to.z - f.from.z, f.to.x - f.from.x);   // looks where it flies
+        dragons.push_back(game->AddComponent(dragons[0]->Copy(f.from, f.to, yaw, s.copyScale, f.color)));
+        dragons.back()->visible = false;
+    }
     if (const char* t = std::getenv("VAL_DRAGON_TIME"))   // stands still where it would be after t seconds
     {
-        dragon->time   = static_cast<float>(std::atof(t));
-        dragon->paused = true;
+        dragons[0]->time   = static_cast<float>(std::atof(t));
+        dragons[0]->paused = true;
     }
     if (const char* t = std::getenv("VAL_DRAGON_STOP"))   // moves from the start and stops after t seconds
-        dragon->stopTime = static_cast<float>(std::atof(t));
-    const auto dragons = CopyDragons(dragon);
-    for (size_t i = 1; i < dragons.size(); i++) game->AddComponent(dragons[i])->visible = false;
+        dragons[0]->stopTime = static_cast<float>(std::atof(t));
 
     game->GetCamera()->SetClipPlanes(0.1f, 200.f, PI / 3.f);
     game->GetCamera()->SetMoveSpeed(15.f);
-    Vector3 eye{-23.6f, 10.f, -5.9f}, target{5.f, 3.f, 15.f};
+    Vector3 eye = s.eye, target = s.target;
     if (const char* c = std::getenv("VAL_CAMERA"))   // "x,y,z,targetX,targetY,targetZ"
         std::sscanf(c, "%f,%f,%f,%f,%f,%f", &eye.x, &eye.y, &eye.z, &target.x, &target.y, &target.z);
     game->GetCamera()->SetPosition(eye);
@@ -203,7 +238,7 @@ void GenerateVoxRTGI(val_cg::Game* game) {
 //   2      pong (3D paddles/ball)      2d  pong (2D, lab 2 first half)
 //   3      solar system
 //   4..8   Katamari (see GenerateKatamari)
-//   voxrtgi  Bistro with ray-traced GI (Metal 4 only)
+//   voxrtgi  ray-traced GI (Metal 4 only); a second argument picks the scene: bistro (default) or sponza
 // Labs 1–6 run the forward path (no RenderingSystem); 7–8 run deferred.
 std::string SelectLab(int argc, char** argv) {
     if (argc > 1 && argv[1][0] != '\0') return argv[1];
@@ -218,10 +253,17 @@ int main(int argc, char** argv) {
     const bool pong3d = (labStr == "3d");
     const int  lab    = pong3d ? 2 : std::atoi(labStr.c_str());
     if (labStr == "voxrtgi") {
+        const std::string name = argc > 2 ? argv[2] : "bistro";
+        const auto scene = std::ranges::find_if(GIScenes(), [&](const GIScene& s) { return name == s.name; });
+        if (scene == GIScenes().end())
+        {
+            std::cerr << "Unknown scene '" << name << "' (expected bistro or sponza)\n";
+            return 1;
+        }
         setenv("VAL_METAL4", "1", 1);   // the GI only exists on the Metal 4 backend
         val_cg::Benchmark::SetDefaults();
         auto* game = new val_cg::Game("VoxRTGI", 960, 540, /*deferred*/ true);
-        GenerateVoxRTGI(game);
+        GenerateVoxRTGI(game, *scene);
         game->Run();
         delete game;
         return 0;

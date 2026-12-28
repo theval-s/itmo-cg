@@ -66,6 +66,7 @@ namespace val_cg::rhi {
 
     enum class TextureFormat {
         RGBA8_UNORM,
+        RGBA8_SRGB,       // colour images from PNG / JPG
         BGRA8_UNORM,      // swapchain backbuffer
         RGBA16_FLOAT,     // gbuffer normals
         R32_FLOAT,        // depth as SRV

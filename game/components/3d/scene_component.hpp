@@ -4,7 +4,7 @@
 #include <vector>
 
 namespace val_cg {
-    // A large static scene (Bistro): one vertex/index buffer, one submesh per material.
+    // A large static scene (Bistro, Sponza): one vertex/index buffer, one submesh per material.
     // The first load goes through Assimp and is slow; the result is kept in a binary cache.
     class SceneComponent : public LitMeshComponent {
     public:
@@ -20,8 +20,9 @@ namespace val_cg {
             int      material   = 0;
         };
 
-        SceneComponent(Game* game, const std::string& objPath, const std::string& textureDir,
-                       const std::string& cachePath);
+        // `scale` goes into the vertices and so into the cache: delete the cache file after changing it.
+        SceneComponent(Game* game, const std::string& modelPath, const std::string& textureDir,
+                       const std::string& cachePath, float scale = 1.f);
 
         void Initialize() override;
         void Update(float) override {}
@@ -42,7 +43,8 @@ namespace val_cg {
 
         bool ReadCache(const std::string& path);
         void WriteCache(const std::string& path) const;
-        void Import(const std::string& objPath);
+        void Import(const std::string& modelPath, float scale);
+        rhi::GpuTexture* LoadTexture(const std::string& path) const;   // nullptr if it can't be read
 
         std::string           textureDir;
         std::vector<Vertex>   vertices;
