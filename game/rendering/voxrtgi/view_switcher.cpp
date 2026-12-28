@@ -1,4 +1,5 @@
 #include "view_switcher.hpp"
+#include "sun_control.hpp"
 #include "voxel_gi.hpp"
 #include "game.hpp"
 #include "components/3d/moving_model_component.hpp"
@@ -32,10 +33,10 @@ namespace val_cg {
         constexpr int COUNT = std::size(VIEWS);
     }
 
-    ViewSwitcher::ViewSwitcher(Game* game, VoxelGI* gi, std::vector<MovingModelComponent*> dragons)
-        : GameComponent(game), gi(gi), dragons(std::move(dragons)) {
+    ViewSwitcher::ViewSwitcher(Game* game, VoxelGI* gi, std::vector<MovingModelComponent*> dragons, SunControl* sun)
+        : GameComponent(game), gi(gi), dragons(std::move(dragons)), sun(sun) {
         std::cout << "[views] left / right = all views, R = rays per frame, M = one more dragon, P = stop the dragons, "
-                     "O = times and memory\n";
+                     "L = the mouse moves the sun, O = times and memory\n";
         for (int i = 0; i < 10; i++) std::cout << "  " << (i + 1) % 10 << "  " << VIEWS[i].name << "\n";
     }
 
@@ -69,6 +70,11 @@ namespace val_cg {
             gi->raysPerFrame = gi->raysPerFrame == 16 ? 128 : gi->raysPerFrame / 2;
             ShowTitle();
         }
+        if (Pressed(Keys::L))
+        {
+            sun->SetSteering(!sun->Steering());
+            ShowTitle();
+        }
         if (Pressed(Keys::P))
             for (auto* d : dragons) d->paused = !d->paused;
         if (Pressed(Keys::M))   // after the last one it starts again with one
@@ -81,7 +87,8 @@ namespace val_cg {
 
     void ViewSwitcher::ShowTitle() const {
         game->Name = std::string("VoxRTGI - ") + VIEWS[current].name + " - " + std::to_string(gi->raysPerFrame) + " rays"
-                   + (gi->TemporalDistribution() ? " (TD)" : "");
+                   + (gi->TemporalDistribution() ? " (TD)" : "")
+                   + (sun->Steering() ? " - the mouse moves the sun" : "");
         game->GetDisplay().SetTitle(game->Name.c_str());
     }
 }

@@ -22,6 +22,7 @@ namespace val_cg {
         void Initialize() override;
         void SetClipPlanes(float nearZ, float farZ, float fovY);
         void SetMoveSpeed(float unitsPerSecond) { moveSpeedPerSecond = unitsPerSecond; }
+        void SetMouseLook(bool on) { mouseLook = on; }   // off: the mouse doesn't turn the camera
         void LookTowards(const math::Vector3& target);
         void SetOrbitTarget(const math::Vector3 *target, const float *radius, float distance);
 
@@ -43,6 +44,7 @@ namespace val_cg {
         const math::Vector3* orbitTarget = nullptr;
         const float* orbitTargetRadius = nullptr;
         float orbitDistance = 5.f;
+        bool  mouseLook = true;
         float moveSpeedPerSecond = 0.f;   // 0 = the labs' fixed step per frame
     };
 }//namespace val_cg

@@ -17,6 +17,7 @@
 #include "components/3d/scene_component.hpp"
 #include "rendering/voxrtgi/voxel_gi.hpp"
 #include "rendering/voxrtgi/benchmark.hpp"
+#include "rendering/voxrtgi/sun_control.hpp"
 #include "rendering/voxrtgi/view_switcher.hpp"
 #include "rendering/voxrtgi/stats_overlay.hpp"
 #include "game/game.hpp"
@@ -130,7 +131,7 @@ void GenerateKatamari(val_cg::Game* game, int lab) {
     }
 }
 
-// More dragons for the thesis scene (key M or VAL_DRAGONS=n): smaller, in the air above the street.
+// More dragons for the thesis scene (key M): smaller, in the air above the street.
 std::vector<val_cg::MovingModelComponent*> CopyDragons(val_cg::MovingModelComponent* first) {
     using namespace val_cg::math;
     const struct { Vector3 from, to; Float3 color; } flights[val_cg::VoxelGI::MAX_DYNAMIC - 1] = {
@@ -176,12 +177,7 @@ void GenerateVoxRTGI(val_cg::Game* game) {
     if (const char* t = std::getenv("VAL_DRAGON_STOP"))   // moves from the start and stops after t seconds
         dragon->stopTime = static_cast<float>(std::atof(t));
     const auto dragons = CopyDragons(dragon);
-    const char* count  = std::getenv("VAL_DRAGONS");
-    for (size_t i = 1; i < dragons.size(); i++)
-    {
-        game->AddComponent(dragons[i]);
-        dragons[i]->visible = count && static_cast<int>(i) < std::atoi(count);
-    }
+    for (size_t i = 1; i < dragons.size(); i++) game->AddComponent(dragons[i])->visible = false;
 
     game->GetCamera()->SetClipPlanes(0.1f, 200.f, PI / 3.f);
     game->GetCamera()->SetMoveSpeed(15.f);
@@ -193,10 +189,11 @@ void GenerateVoxRTGI(val_cg::Game* game) {
 
     auto* gi = new val_cg::VoxelGI(game, scene, dragons, sun);
     game->SetVoxelGI(gi);
+    auto* sunControl = game->AddComponent(new val_cg::SunControl(game, sun));
     if (std::getenv("VAL_BENCH")) game->AddComponent(new val_cg::Benchmark(game));
     else
     {
-        game->AddComponent(new val_cg::ViewSwitcher(game, gi, dragons));
+        game->AddComponent(new val_cg::ViewSwitcher(game, gi, dragons, sunControl));
         game->AddComponent(new val_cg::StatsOverlay(game, gi));
     }
 }

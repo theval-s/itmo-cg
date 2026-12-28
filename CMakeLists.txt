@@ -42,6 +42,7 @@ add_executable(itmo_cg main.cpp
         game/rendering/voxrtgi/benchmark.cpp
         game/rendering/voxrtgi/view_switcher.cpp
         game/rendering/voxrtgi/stats_overlay.cpp
+        game/rendering/voxrtgi/sun_control.cpp
         external/Delegates.cpp
         external/InputDevice.cpp          # platform-neutral key/mouse state; fed by the Display
 )
