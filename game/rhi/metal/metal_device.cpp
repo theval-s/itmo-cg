@@ -566,23 +566,38 @@ namespace val_cg::rhi::metal {
 
         const auto sizes = device->accelerationStructureSizes(descriptor);
         auto* blas = Own<MetalAccelerationStructure>(accelerationStructures);
-        blas->handle = device->newAccelerationStructure(sizes.accelerationStructureSize);
+        auto* full    = device->newAccelerationStructure(sizes.accelerationStructureSize);
         auto* scratch = device->newBuffer(sizes.buildScratchBufferSize, MTL::ResourceStorageModePrivate);
-        if (!blas->handle || !scratch) throw std::runtime_error("failed to allocate a BLAS");
-        MakeResident(blas->handle);
-        MakeResident(scratch);
+        auto* size    = device->newBuffer(sizeof(uint64_t), MTL::ResourceStorageModeShared);
+        if (!full || !scratch || !size) throw std::runtime_error("failed to allocate a BLAS");
+        for (const MTL::Allocation* a : {static_cast<const MTL::Allocation*>(full), static_cast<const MTL::Allocation*>(scratch),
+                                         static_cast<const MTL::Allocation*>(size)}) MakeResident(a);
 
         commandList->SubmitAndWait();   // finish earlier work, so that only the build is timed
         const auto start = std::chrono::steady_clock::now();
-        static_cast<Metal4CommandList*>(commandList.get())->BuildAccelerationStructure(blas->handle, descriptor, scratch);
-        commandList->SubmitAndWait();
-        const std::chrono::duration<double, std::milli> ms = std::chrono::steady_clock::now() - start;
-        std::cout << "[blas] " << desc.triangleCount << " triangles, " << sizes.accelerationStructureSize / 1e6
-                  << " MB (+" << sizes.buildScratchBufferSize / 1e6 << " MB while building), " << ms.count() << " ms\n";
+        auto* cmd = static_cast<Metal4CommandList*>(commandList.get());
+        cmd->BuildAccelerationStructure(full, descriptor, scratch);
+        cmd->WriteCompactedSize(full, size);
+        cmd->SubmitAndWait();
 
+        // The size before the build is only an upper limit: copy it into one that fits.
+        const auto compacted = *static_cast<const uint64_t*>(size->contents());
+        blas->handle = device->newAccelerationStructure(compacted);
+        if (!blas->handle) throw std::runtime_error("failed to allocate a BLAS");
+        MakeResident(blas->handle);
+        cmd->CopyAndCompact(full, blas->handle);
+        cmd->SubmitAndWait();
+        const std::chrono::duration<double, std::milli> ms = std::chrono::steady_clock::now() - start;
+        std::cout << "[blas] " << desc.triangleCount << " triangles, " << compacted / 1e6 << " MB (while building "
+                  << (sizes.accelerationStructureSize + sizes.buildScratchBufferSize) / 1e6 << " MB more), " << ms.count() << " ms\n";
+
+        residency->removeAllocation(full);
         residency->removeAllocation(scratch);
+        residency->removeAllocation(size);
         residency->commit();
+        full->release();
         scratch->release();
+        size->release();
         geometry->release();
         descriptor->release();
         pool->release();

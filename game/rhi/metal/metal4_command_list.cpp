@@ -628,6 +628,18 @@ namespace val_cg::rhi::metal {
                                                    MTL4::BufferRange::Make(scratch->gpuAddress(), scratch->length()));
     }
 
+    void Metal4CommandList::WriteCompactedSize(MTL::AccelerationStructure* as, MTL::Buffer* size) {
+        EnsureComputeEncoder();
+        ComputeBarrierIfNeeded();
+        computeEncoder->writeCompactedAccelerationStructureSize(as, MTL4::BufferRange::Make(size->gpuAddress(), size->length()));
+    }
+
+    void Metal4CommandList::CopyAndCompact(MTL::AccelerationStructure* from, MTL::AccelerationStructure* to) {
+        EnsureComputeEncoder();
+        ComputeBarrierIfNeeded();
+        computeEncoder->copyAndCompactAccelerationStructure(from, to);
+    }
+
     void Metal4CommandList::BuildTLAS(GpuAccelerationStructure* tlas, const InstanceDesc* instances, unsigned count) {
         auto* as = static_cast<MetalAccelerationStructure*>(tlas);
         if (count > as->maxInstances) throw std::runtime_error("too many TLAS instances");

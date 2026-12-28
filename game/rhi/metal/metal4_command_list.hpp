@@ -58,6 +58,8 @@ namespace val_cg::rhi::metal {
         void BuildTLAS(GpuAccelerationStructure* tlas, const InstanceDesc* instances, unsigned count) override;
         void BuildAccelerationStructure(MTL::AccelerationStructure* as, MTL4::AccelerationStructureDescriptor* descriptor,
                                         MTL::Buffer* scratch);   // also used by MetalDevice::CreateBLAS
+        void WriteCompactedSize(MTL::AccelerationStructure* as, MTL::Buffer* size);   // 8 bytes
+        void CopyAndCompact(MTL::AccelerationStructure* from, MTL::AccelerationStructure* to);
         void CopyStructureCount(GpuBuffer* dst, unsigned dstOffset, GpuBuffer* appendBuffer) override;
         void CopyBuffer(GpuBuffer* dst, GpuBuffer* src) override;
 
