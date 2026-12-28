@@ -101,7 +101,9 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
 kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
                           instance_acceleration_structure tlas [[buffer(8)]],
                           const device uint*   list         [[buffer(9)]],
+                          const device ushort2* slots       [[buffer(10)]],   // dragonSlots
                           const device float4* directions   [[buffer(11)]],
+                          const device float4* lastHistory  [[buffer(12)]],
                           const device uint*   staticIndex  [[buffer(13)]],
                           const device uint*   staticLight  [[buffer(14)]],
                           const device uint*   dragonState  [[buffer(15)]],
@@ -110,7 +112,7 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
                           uint3 group     [[threads_per_threadgroup]],
                           uint  simd      [[simdgroup_index_in_threadgroup]],
                           uint  simdCount [[simdgroups_per_threadgroup]]) {
-    const uint   voxel  = list[id.z] & ~FRESH, face = id.y, slot = voxel * 6 + face;
+    const uint   voxel  = list[id.z] & ~FRESH, face = id.y;
     const float3 origin = FaceCenter(VoxelFromIndex(voxel, p), face, p);
     const uint   index  = FirstRay(voxel, group.x, p) + id.x;   // of the ray
     const float3 dir    = directions[face * RAYS + index].xyz;
@@ -127,7 +129,8 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
 
     threadgroup float3 sums[RAYS / 4];   // one per SIMD group, which has at least 4 threads
     light = groupSum(light, sums, simd, simdCount) / group.x;
-    if (id.x == 0) history[slot] = blended(history[slot], light, list[id.z] & FRESH, p);
+    const uint2 slot = uint2(slots[voxel]) * 6 + face;   // in this frame, in the last one
+    if (id.x == 0) history[slot.x] = blended(lastHistory[slot.y], light, list[id.z] & FRESH, p);
 }
 
 // 3x3x3 Gaussian over the neighbours updated in this frame; older values may be out of date. The street and the dragon
@@ -139,6 +142,7 @@ kernel void FilterVoxels(constant GIParams& p           [[buffer(0)]],
                          const device uint*   voxels      [[buffer(10)]],
                          const device float4* history     [[buffer(11)]],
                          const device uint*   lastFrame   [[buffer(12)]],
+                         const device ushort2* slots      [[buffer(13)]],   // dragonSlots
                          texture3d<float, access::write> irradiance [[texture(0)]],
                          uint id [[thread_position_in_grid]]) {
     const uint  entry  = list[id] & ~FRESH;
@@ -152,8 +156,9 @@ kernel void FilterVoxels(constant GIParams& p           [[buffer(0)]],
                 const uint index = VoxelIndex(uint3(coord), p);
                 const uint voxel = isDynamic ? index : staticIndex[index];
                 if (voxel == EMPTY || lastFrame[voxel] != p.frame) continue;
+                const uint slot = isDynamic ? slots[voxel].x : voxel;
                 for (uint face = 0; face < 6; face++)
-                    sums[face] += history[voxel * 6 + face] * float(8 >> (abs(x) + abs(y) + abs(z)));
+                    sums[face] += history[slot * 6 + face] * float(8 >> (abs(x) + abs(y) + abs(z)));
             }
     for (uint face = 0; face < 6; face++) {
         const half3 rounded = half3(sums[face].rgb / sums[face].a);   // the texture write itself rounds down

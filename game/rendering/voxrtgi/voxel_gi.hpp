@@ -121,12 +121,14 @@ namespace val_cg {
 
         // ---- Rewritten every frame ----
         // The voxels of the street have a number (V of them), those of the dragon use their index in the grid (gridSize^3).
+        // The dragon fills few of them, so its lists and history only have room for MAX_DRAGON_VOXELS.
+        static constexpr unsigned MAX_DRAGON_VOXELS = 65536;   // same in common.h
         struct VoxelSet {
             rhi::GpuBuffer*  lastFrame  = nullptr;   // per voxel: frame of its last update
             rhi::GpuBuffer*  list       = nullptr;   // voxels to update: those that visible pixels read (dragon: and their neighbours). Highest bit = no history
             rhi::GpuBuffer*  freshList  = nullptr;   // those of them without history
             unsigned         args       = 0;         // where its indirect arguments start in listArgs, in bytes
-            rhi::GpuBuffer*  history    = nullptr;   // 6 float4 per voxel: irradiance per face, a = 0 before the first update
+            rhi::GpuBuffer*  history    = nullptr;   // 6 float4 per voxel: irradiance per face. Dragon: in the order of its list
             rhi::GpuTexture* irradiance = nullptr;   // filtered, N x N x 6N: the faces stacked in z, a = 0 in empty voxels
         };
         VoxelSet        statics, dynamics;
@@ -139,6 +141,8 @@ namespace val_cg {
         rhi::GpuBuffer* dragonState = nullptr;   // gridSize^3: frame in which the voxel was last listed, highest bit = the sun reaches it
         rhi::GpuBuffer* dragonList  = nullptr;
         rhi::GpuBuffer* dragonSeen  = nullptr;   // gridSize^3: frame in which a pixel of the dragon last read the voxel
+        rhi::GpuBuffer* dragonSlots = nullptr;   // gridSize^3: place in dynamics.list, two shorts: when last listed, and before that
+        rhi::GpuBuffer* lastHistory = nullptr;   // dynamics.history of the frame before, swapped with it in every frame
 
         // ---- Only for VAL_GI_DUMP and VAL_GI_COUNTS ----
         rhi::GpuBuffer* dump        = nullptr;   // float4 per pixel

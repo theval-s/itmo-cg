@@ -365,8 +365,10 @@ namespace val_cg {
         sunBlocked  = CreateGpuBuffer(voxelCount, sizeof(unsigned));
         const size_t cells = size_t(gridSize) * gridSize * gridSize;
         dragonState = CreateGpuBuffer(cells, sizeof(unsigned));
-        dragonList  = CreateGpuBuffer(cells, sizeof(unsigned));
+        dragonList  = CreateGpuBuffer(MAX_DRAGON_VOXELS, sizeof(unsigned));
         dragonSeen  = CreateGpuBuffer(cells, sizeof(unsigned));
+        dragonSlots = CreateGpuBuffer(cells, 2 * sizeof(unsigned short));
+        lastHistory = CreateGpuBuffer(MAX_DRAGON_VOXELS * FACES, sizeof(Float4));
         listArgs    = CreateGpuBuffer(3 * LIST_ARGS, sizeof(unsigned));
         dynamics.args = DYNAMIC_ARGS * sizeof(unsigned);
 
@@ -378,8 +380,8 @@ namespace val_cg {
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "ClearIrradiance", CS));
         for (VoxelSet* set : {&statics, &dynamics})
         {
-            const size_t count = set == &statics ? voxelCount : cells;
-            set->lastFrame  = CreateGpuBuffer(count, sizeof(unsigned));
+            const size_t count = set == &statics ? voxelCount : MAX_DRAGON_VOXELS;
+            set->lastFrame  = CreateGpuBuffer(set == &statics ? voxelCount : cells, sizeof(unsigned));
             set->list       = CreateGpuBuffer(count, sizeof(unsigned));
             set->freshList  = CreateGpuBuffer(count, sizeof(unsigned));
             set->history    = CreateGpuBuffer(count * FACES, sizeof(Float4));
@@ -460,6 +462,7 @@ namespace val_cg {
         cmd->SetComputeUAV(1, dynamics.lastFrame);
         cmd->SetComputeUAV(2, dynamics.list);
         cmd->SetComputeUAV(3, dynamics.freshList);
+        cmd->SetComputeUAV(4, dragonSlots);
         cmd->DispatchThreadsIndirect(listArgs, NEAR_ARGS * sizeof(unsigned) + VOXEL_ARGS);
         cmd->UnbindComputeUAVs(0, 5);
     }
@@ -490,6 +493,9 @@ namespace val_cg {
         cmd->TimeMark("update static");
 
         cmd->SetComputeShader(dev->CreateShader(UPDATE_SHADER, "UpdateDynamic", CS));
+        std::swap(dynamics.history, lastHistory);
+        cmd->SetBufferSRV(CS, 2, dragonSlots);
+        cmd->SetBufferSRV(CS, 4, lastHistory);
         cmd->SetComputeUAV(0, dynamics.history);
         CastRays(dynamics);
         cmd->TimeMark("update dynamic");
@@ -503,6 +509,7 @@ namespace val_cg {
         cmd->SetComputeShader(game->GetDevice()->CreateShader(UPDATE_SHADER, "FilterVoxels", CS));
         cmd->SetBufferSRV(CS, 1, staticIndex);
         cmd->SetBufferSRV(CS, 2, staticVoxels);
+        cmd->SetBufferSRV(CS, 5, dragonSlots);
         for (const VoxelSet* set : {&statics, &dynamics})
         {
             const unsigned isDynamic = set == &dynamics;
@@ -513,7 +520,7 @@ namespace val_cg {
             cmd->SetTexture(CS, 0, set->irradiance);
             cmd->DispatchThreadsIndirect(listArgs, set->args + VOXEL_ARGS);
         }
-        cmd->UnbindTextures(CS, 0, 5);
+        cmd->UnbindTextures(CS, 0, 6);
     }
 
     // VAL_GI_COUNTS=1: length of the voxel lists in every frame. Waits for the GPU.

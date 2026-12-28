@@ -134,7 +134,8 @@ kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
                 if (Overlaps(tri, uint3(x, y, z))) {
                     const uint voxel = VoxelIndex(uint3(x, y, z), p);
                     if (atomic_load_explicit(&state[voxel], memory_order_relaxed) == p.frame) continue;   // cheaper than an exchange
-                    if (atomic_exchange_explicit(&state[voxel], p.frame, memory_order_relaxed) != p.frame)
-                        list[atomic_fetch_add_explicit(&args[NEAR_ARGS + 6], 1, memory_order_relaxed)] = voxel;
+                    if (atomic_exchange_explicit(&state[voxel], p.frame, memory_order_relaxed) == p.frame) continue;
+                    const uint place = NextPlace(&args[NEAR_ARGS + 6], MAX_DRAGON_VOXELS);
+                    if (place != EMPTY) list[place] = voxel;
                 }
 }

@@ -132,16 +132,34 @@ constant uint LIT   = 0x80000000;   // in dragonState: the sun reaches the voxel
 // Indirect arguments of all lists, 18 uints each: visible street voxels, visible dragon voxels, all voxels near the dragon.
 constant uint LIST_ARGS = 18, DYNAMIC_ARGS = 18, NEAR_ARGS = 36;
 
+// Room in the lists and the history of the dragon. Voxels beyond it get no new light.
+constant uint MAX_DRAGON_VOXELS = 65536;   // same in voxel_gi.hpp. At most 65536: dragonSlots has 16 bits
+
+// Takes the next place in a list with room for `size`. EMPTY if it is full.
+inline uint NextPlace(device atomic_uint* count, uint size) {
+    const uint place = atomic_fetch_add_explicit(count, 1, memory_order_relaxed);
+    if (place < size) return place;
+    atomic_fetch_sub_explicit(count, 1, memory_order_relaxed);
+    return EMPTY;
+}
+
 // Adds a voxel to an update list, once per frame, and to freshList if it has no history. args: see ResetLists.
-inline void AddToList(uint voxel, device atomic_uint* lastFrame, device uint* list, device uint* freshList,
-                      device atomic_uint* args, constant GIParams& p) {
-    if (atomic_load_explicit(&lastFrame[voxel], memory_order_relaxed) == p.frame) return;   // cheaper than an exchange
+// Returns its place in the list, EMPTY if it is there already or the list is full.
+inline uint AddToList(uint voxel, device atomic_uint* lastFrame, device uint* list, device uint* freshList,
+                      device atomic_uint* args, uint size, constant GIParams& p) {
+    if (atomic_load_explicit(&lastFrame[voxel], memory_order_relaxed) == p.frame) return EMPTY;   // cheaper than an exchange
     const uint last = atomic_exchange_explicit(&lastFrame[voxel], p.frame, memory_order_relaxed);
-    if (last == p.frame) return;
+    if (last == p.frame) return EMPTY;
+    const uint place = NextPlace(&args[2], size);
+    if (place == EMPTY) {
+        atomic_store_explicit(&lastFrame[voxel], 0, memory_order_relaxed);   // not updated after all
+        return EMPTY;
+    }
     const uint entry = voxel | (last + 1 != p.frame ? FRESH : 0);
-    list[atomic_fetch_add_explicit(&args[2], 1, memory_order_relaxed)] = entry;
+    list[place] = entry;
     atomic_fetch_add_explicit(&args[6], 1, memory_order_relaxed);
     if (entry & FRESH) freshList[atomic_fetch_add_explicit(&args[14], 1, memory_order_relaxed)] = entry;
+    return place;
 }
 
 // Time split: a voxel casts `count` rays in this frame, from this one on. The hash (murmur3) gives neighbours different ones.

@@ -30,7 +30,7 @@ kernel void TagVisible(constant GIParams& p           [[buffer(0)]],
         if (!InGrid(coord, p)) continue;
         const uint index = VoxelIndex(uint3(coord), p);
         if (!isStatic) atomic_store_explicit(&dragonSeen[index], p.frame, memory_order_relaxed);
-        else if (staticIndex[index] != EMPTY) AddToList(staticIndex[index], lastFrame, list, freshList, args, p);
+        else if (staticIndex[index] != EMPTY) AddToList(staticIndex[index], lastFrame, list, freshList, args, EMPTY, p);   // has room for all
     }
 }
 
@@ -43,6 +43,7 @@ kernel void TagDragon(constant GIParams& p           [[buffer(0)]],
                       device atomic_uint* lastFrame   [[buffer(17)]],
                       device uint*        list        [[buffer(18)]],
                       device uint*        freshList   [[buffer(19)]],
+                      device ushort2*     slots       [[buffer(20)]],   // dragonSlots
                       uint id [[thread_position_in_grid]]) {
     const int3 center = int3(VoxelFromIndex(nearList[id], p));
     bool seen = false;
@@ -50,5 +51,8 @@ kernel void TagDragon(constant GIParams& p           [[buffer(0)]],
         const int3 coord = center + int3(i % 3, i / 3 % 3, i / 9) - 1;
         seen = seen || (InGrid(coord, p) && dragonSeen[VoxelIndex(uint3(coord), p)] == p.frame);
     }
-    if (seen) AddToList(nearList[id], lastFrame, list, freshList, args + DYNAMIC_ARGS, p);
+    if (!seen) return;
+    const uint voxel = nearList[id];
+    const uint place = AddToList(voxel, lastFrame, list, freshList, args + DYNAMIC_ARGS, MAX_DRAGON_VOXELS, p);
+    if (place != EMPTY) slots[voxel] = ushort2(place, slots[voxel].x);
 }
