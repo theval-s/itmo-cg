@@ -20,12 +20,15 @@ static float3 staticRadiance(float3 pos, float3 normal, constant GIParams& p,
     return rayRadiance(unpack_unorm10a2_to_float(staticLight[voxel]).rgb, normal, p);   // 0 if the sun doesn't reach it
 }
 
-static float3 dynamicRadiance(float3 pos, float3 dir, float3 normal, constant GIParams& p, const device uint* dragonState) {
+static float3 dynamicRadiance(float3 pos, float3 dir, const device void* primitiveData, uint instance, constant GIParams& p,
+                              const device uint* dragonState) {
+    constant DynamicObject& object = p.dynamics[instance - 1];
+    const float3 normal = DynamicNormal(primitiveData, object);
     const int3 coord = VoxelAt(pos, p);
     const uint state = InGrid(coord, p) ? dragonState[VoxelIndex(uint3(coord), p)] : 0;
     if ((state & ~LIT) != p.frame) return 0;
     const bool fromInside = dot(dir, normal) > 0;   // the ray started in the body, where it is dark
-    return rayRadiance(state & LIT && !fromInside ? p.dynamicColor.rgb : 0, normal, p);
+    return rayRadiance(state & LIT && !fromInside ? object.color.rgb : 0, normal, p);
 }
 
 // Every thread has the light of one ray, a thread group those of one voxel face. The first thread gets their sum.
@@ -42,11 +45,14 @@ static float4 blended(float4 history, float3 light, bool fresh, constant GIParam
     return float4(mix(history.rgb, light, fresh ? 1 : p.blend), 1);
 }
 
-// Does a ray come through the box around the dragon? True if it starts inside.
+// Does a ray come through the box around a moving object? True if it starts inside.
 static bool hitsDragonBox(float3 origin, float3 dir, float end, constant GIParams& p) {
-    const float3 a = (p.boxMin.xyz - origin) / dir, b = (p.boxMax.xyz - origin) / dir;
-    const float3 enter = min(a, b), leave = max(a, b);
-    return max(max3(enter.x, enter.y, enter.z), p.rayStart) <= min(min3(leave.x, leave.y, leave.z), end);
+    for (uint i = 0; i < p.dynamicCount; i++) {
+        const float3 a = (p.dynamics[i].boxMin.xyz - origin) / dir, b = (p.dynamics[i].boxMax.xyz - origin) / dir;
+        const float3 enter = min(a, b), leave = max(a, b);
+        if (max(max3(enter.x, enter.y, enter.z), p.rayStart) <= min(min3(leave.x, leave.y, leave.z), end)) return true;
+    }
+    return false;
 }
 
 // The street: only the dragon can have changed what a ray sees, so trace the dragon up to the cached hit.
@@ -82,7 +88,7 @@ kernel void UpdateStatic(constant GIParams& p           [[buffer(0)]],
 
     float3 light;
     if (hit.type != intersection_type::none)
-        light = dynamicRadiance(origin + dir * hit.distance, dir, DynamicNormal(hit.primitive_data, p), p, dragonState);
+        light = dynamicRadiance(origin + dir * hit.distance, dir, hit.primitive_data, hit.instance_id, p, dragonState);
     else if (cached == NO_HIT) light = missRadiance(dir, p);
     else light = staticRadiance(origin + dir * end, HitNormal(cached), p, staticIndex, staticLight);
 
@@ -116,7 +122,7 @@ kernel void UpdateDynamic(constant GIParams& p           [[buffer(0)]],
 
     float3 light;
     if (hit.type == intersection_type::none) light = missRadiance(dir, p);
-    else if (hit.instance_id == DYNAMIC_ID) light = dynamicRadiance(pos, dir, DynamicNormal(hit.primitive_data, p), p, dragonState);
+    else if (hit.instance_id > 0) light = dynamicRadiance(pos, dir, hit.primitive_data, hit.instance_id, p, dragonState);
     else light = staticRadiance(pos, StaticNormal(hit.primitive_data, dir), p, staticIndex, staticLight);
 
     threadgroup float3 sums[RAYS / 4];   // one per SIMD group, which has at least 4 threads

@@ -130,7 +130,28 @@ void GenerateKatamari(val_cg::Game* game, int lab) {
     }
 }
 
-// Thesis scene: the Bistro street with a moving dragon, lit by the sun and voxel ray-traced GI.
+// More dragons for the thesis scene (key M or VAL_DRAGONS=n): smaller, in the air above the street.
+std::vector<val_cg::MovingModelComponent*> CopyDragons(val_cg::MovingModelComponent* first) {
+    using namespace val_cg::math;
+    const struct { Vector3 from, to; Float3 color; } flights[val_cg::VoxelGI::MAX_DYNAMIC - 1] = {
+        {{-9.f, 13.f, 7.f},   {13.f, 13.f, 15.f},  {0.9f, 0.9f, 0.9f}},
+        {{13.f, 17.f, 18.f},  {-4.f, 17.f, 11.f},  {0.08f, 0.2f, 0.9f}},
+        {{-14.f, 5.f, 0.f},   {-4.f, 5.f, 12.f},   {0.95f, 0.7f, 0.05f}},
+        {{-3.f, 9.f, 6.f},    {12.f, 9.f, 10.f},   {0.1f, 0.7f, 0.15f}},
+        {{13.f, 13.f, 20.f},  {-2.f, 13.f, 16.f},  {0.6f, 0.1f, 0.8f}},
+        {{-15.f, 10.f, -6.f}, {-9.f, 11.f, 3.f},   {0.05f, 0.7f, 0.8f}},
+        {{12.f, 17.f, 13.f},  {-8.f, 15.f, 5.f},   {0.95f, 0.35f, 0.05f}},
+    };
+    std::vector dragons{first};
+    for (const auto& f : flights)
+    {
+        const float yaw = -0.25f - std::atan2(f.to.z - f.from.z, f.to.x - f.from.x);   // looks where it flies
+        dragons.push_back(first->Copy(f.from, f.to, yaw, 3.f, f.color));
+    }
+    return dragons;
+}
+
+// Thesis scene: the Bistro street with moving dragons, lit by the sun and voxel ray-traced GI.
 void GenerateVoxRTGI(val_cg::Game* game) {
     using namespace val_cg::math;
 
@@ -154,6 +175,13 @@ void GenerateVoxRTGI(val_cg::Game* game) {
     }
     if (const char* t = std::getenv("VAL_DRAGON_STOP"))   // moves from the start and stops after t seconds
         dragon->stopTime = static_cast<float>(std::atof(t));
+    const auto dragons = CopyDragons(dragon);
+    const char* count  = std::getenv("VAL_DRAGONS");
+    for (size_t i = 1; i < dragons.size(); i++)
+    {
+        game->AddComponent(dragons[i]);
+        dragons[i]->visible = count && static_cast<int>(i) < std::atoi(count);
+    }
 
     game->GetCamera()->SetClipPlanes(0.1f, 200.f, PI / 3.f);
     game->GetCamera()->SetMoveSpeed(15.f);
@@ -163,12 +191,12 @@ void GenerateVoxRTGI(val_cg::Game* game) {
     game->GetCamera()->SetPosition(eye);
     game->GetCamera()->LookTowards(target);
 
-    auto* gi = new val_cg::VoxelGI(game, scene, dragon, sun);
+    auto* gi = new val_cg::VoxelGI(game, scene, dragons, sun);
     game->SetVoxelGI(gi);
     if (std::getenv("VAL_BENCH")) game->AddComponent(new val_cg::Benchmark(game));
     else
     {
-        game->AddComponent(new val_cg::ViewSwitcher(game, gi, dragon));
+        game->AddComponent(new val_cg::ViewSwitcher(game, gi, dragons));
         game->AddComponent(new val_cg::StatsOverlay(game, gi));
     }
 }

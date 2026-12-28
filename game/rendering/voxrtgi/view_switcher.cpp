@@ -2,6 +2,7 @@
 #include "voxel_gi.hpp"
 #include "game.hpp"
 #include "components/3d/moving_model_component.hpp"
+#include <algorithm>
 #include <iostream>
 #include <iterator>
 #include <string>
@@ -31,9 +32,10 @@ namespace val_cg {
         constexpr int COUNT = std::size(VIEWS);
     }
 
-    ViewSwitcher::ViewSwitcher(Game* game, VoxelGI* gi, MovingModelComponent* dragon)
-        : GameComponent(game), gi(gi), dragon(dragon) {
-        std::cout << "[views] left / right = all views, R = rays per frame, P = stop the dragon, O = times and memory\n";
+    ViewSwitcher::ViewSwitcher(Game* game, VoxelGI* gi, std::vector<MovingModelComponent*> dragons)
+        : GameComponent(game), gi(gi), dragons(std::move(dragons)) {
+        std::cout << "[views] left / right = all views, R = rays per frame, M = one more dragon, P = stop the dragons, "
+                     "O = times and memory\n";
         for (int i = 0; i < 10; i++) std::cout << "  " << (i + 1) % 10 << "  " << VIEWS[i].name << "\n";
     }
 
@@ -67,7 +69,14 @@ namespace val_cg {
             gi->raysPerFrame = gi->raysPerFrame == 16 ? 128 : gi->raysPerFrame / 2;
             ShowTitle();
         }
-        if (Pressed(Keys::P)) dragon->paused = !dragon->paused;
+        if (Pressed(Keys::P))
+            for (auto* d : dragons) d->paused = !d->paused;
+        if (Pressed(Keys::M))   // after the last one it starts again with one
+        {
+            const auto hidden = std::ranges::find_if(dragons, [](const auto* d) { return !d->visible; });
+            if (hidden != dragons.end()) (*hidden)->visible = true;
+            else for (size_t i = 1; i < dragons.size(); i++) dragons[i]->visible = false;
+        }
     }
 
     void ViewSwitcher::ShowTitle() const {

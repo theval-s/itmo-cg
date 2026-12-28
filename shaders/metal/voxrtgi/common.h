@@ -3,6 +3,15 @@
 #include <metal_stdlib>
 using namespace metal;
 
+constant uint MAX_DYNAMIC = 8;   // same in voxel_gi.hpp
+
+// A moving object. "The dragon" in these shaders means all of them: they share their voxels and lists.
+struct DynamicObject {
+    float4x4 world;
+    float4   color;           // one colour per object, linear
+    float4   boxMin, boxMax;  // around it, world space
+};
+
 struct GIParams {
     float4x4 invViewProj;
     float4x4 view;
@@ -25,10 +34,9 @@ struct GIParams {
     uint     giOff;           // constant ambient light instead
     uint     whiteTest;       // every correct ray returns 1, so all irradiance must be 1
     uint     skyLight;        // rays that hit nothing see the sky
-    float4x4 dynamicWorld;    // world matrix of the dragon
-    float4   dynamicColor;    // the dragon has one colour, linear
     uint     raysPerFrame;    // time split: rays per voxel face and frame, out of 128
-    float4   boxMin, boxMax;  // around the dragon, world space
+    uint     dynamicCount;
+    DynamicObject dynamics[MAX_DYNAMIC];
 };
 
 // Both vertex formats are 32 bytes with the position first. normal and uv are only right for the street.
@@ -45,11 +53,10 @@ inline float3 WorldPosition(float2 pixel, float depth, constant GIParams& p) {
     return h.xyz / h.w;
 }
 
-// Instance masks and instance_id order in the TLAS. Must match VoxelGI::BuildScene.
+// Instance masks in the TLAS. instance_id 0 = street, i + 1 = dynamics[i]. Must match VoxelGI::BuildScene.
 constant uint MASK_STATIC  = 1;
 constant uint MASK_DYNAMIC = 2;
 constant uint MASK_ALL     = 3;
-constant uint DYNAMIC_ID   = 1;
 
 // Unit vector <-> two numbers in -1..1 (octahedral mapping).
 inline float2 OctEncode(float3 n) {
@@ -112,8 +119,8 @@ inline float3 StaticNormal(const device void* primitiveData, float3 dir) {
     return dot(n, dir) > 0 ? -n : n;
 }
 // The dragon is closed: its normals always point out of the body.
-inline float3 DynamicNormal(const device void* primitiveData, constant GIParams& p) {
-    return normalize((float4(UnpackNormal(*(const device uint*)primitiveData), 0) * p.dynamicWorld).xyz);
+inline float3 DynamicNormal(const device void* primitiveData, constant DynamicObject& object) {
+    return normalize((float4(UnpackNormal(*(const device uint*)primitiveData), 0) * object.world).xyz);
 }
 
 // ---- Light arriving at the voxels ----

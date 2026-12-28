@@ -1,6 +1,6 @@
 #include "voxel_gi.hpp"
 #include "components/3d/lights/directional_light_component.hpp"
-#include "components/3d/lit_model_component.hpp"
+#include "components/3d/moving_model_component.hpp"
 #include "components/3d/scene_component.hpp"
 #include "components/3d/shadow_map_component.hpp"
 #include "game.hpp"
@@ -54,8 +54,11 @@ namespace val_cg {
         }
     }
 
-    VoxelGI::VoxelGI(Game* game, SceneComponent* scene, LitModelComponent* dynamicModel, DirectionalLightComponent* sun)
-        : game(game), scene(scene), dynamicModel(dynamicModel), sun(sun) {}
+    VoxelGI::VoxelGI(Game* game, SceneComponent* scene, std::vector<MovingModelComponent*> models, DirectionalLightComponent* sun)
+        : game(game), scene(scene), sun(sun) {
+        if (models.size() > MAX_DYNAMIC) throw std::runtime_error("too many moving objects");
+        for (auto* model : models) movers.push_back({model});
+    }
 
     void VoxelGI::Initialize() {
         auto* dev = game->GetDevice();
@@ -85,10 +88,15 @@ namespace val_cg {
             memory.push_back({name, now - before});
             before = now;
         };
-        staticBLAS  = CreateBLAS(*scene);
-        dynamicBLAS = CreateBLAS(*dynamicModel);
-        dynamicBox  = dynamicModel->LocalBounds();
-        tlas        = dev->CreateTLAS(2);
+        staticBLAS = CreateBLAS(*scene);
+        for (Mover& m : movers)
+        {
+            for (const Mover& other : movers)   // copies of a model share its buffers
+                if (other.blas && other.model->VertexBuffer() == m.model->VertexBuffer()) m.blas = other.blas;
+            if (!m.blas) m.blas = CreateBLAS(*m.model);
+            m.box = m.model->LocalBounds();
+        }
+        tlas = dev->CreateTLAS(1 + MAX_DYNAMIC);
         addMemory("ray scene (BLAS, TLAS)");
 
         if (const char* v = std::getenv("VAL_GI_VOXELS")) gridSize = static_cast<unsigned>(std::atoi(v));
@@ -270,12 +278,11 @@ namespace val_cg {
     }
 
     void VoxelGI::BuildScene() {
-        const Matrix staticWorld = scene->GetWorldMatrix(), dynamicWorld = dynamicModel->GetWorldMatrix();
-        const rhi::InstanceDesc instances[] = {
-            {staticBLAS,  &staticWorld._11,  MASK_STATIC},
-            {dynamicBLAS, &dynamicWorld._11, MASK_DYNAMIC},
-        };
-        game->GetCommandList()->BuildTLAS(tlas, instances, 2);
+        std::vector<Matrix> worlds{scene->GetWorldMatrix()};
+        for (const Mover* m : visible) worlds.push_back(m->model->GetWorldMatrix());
+        std::vector<rhi::InstanceDesc> instances{{staticBLAS, &worlds[0]._11, MASK_STATIC}};
+        for (size_t i = 0; i < visible.size(); i++) instances.push_back({visible[i]->blas, &worlds[i + 1]._11, MASK_DYNAMIC});
+        game->GetCommandList()->BuildTLAS(tlas, instances.data(), static_cast<unsigned>(instances.size()));
     }
 
     void VoxelGI::UpdateParams() {
@@ -307,14 +314,24 @@ namespace val_cg {
         p.giOff         = !enabled;
         p.whiteTest     = whiteTest;
         p.skyLight      = skyLight;
-        p.dynamicWorld  = dynamicModel->GetWorldMatrix().Transpose();
-        p.dynamicColor  = dynamicModel->DiffuseColor();
         p.raysPerFrame  = raysPerFrame;
-        BoundingBox box;
-        dynamicBox.Transform(box, dynamicModel->GetWorldMatrix());
-        const Vector3 center = box.Center, extents = Vector3(box.Extents) + Vector3(0.01f);   // a bit bigger, against rounding
-        p.boxMin = {center.x - extents.x, center.y - extents.y, center.z - extents.z, 0.f};
-        p.boxMax = {center.x + extents.x, center.y + extents.y, center.z + extents.z, 0.f};
+        visible.clear();
+        for (const Mover& m : movers)
+        {
+            if (!m.model->visible) continue;
+            const Matrix world = m.model->GetWorldMatrix();
+            BoundingBox box;
+            m.box.Transform(box, world);
+            const Vector3 center = box.Center, extents = Vector3(box.Extents) + Vector3(0.01f);   // a bit bigger, against rounding
+            p.dynamics[visible.size()] = {
+                .world  = world.Transpose(),
+                .color  = m.model->DiffuseColor(),
+                .boxMin = {center.x - extents.x, center.y - extents.y, center.z - extents.z, 0.f},
+                .boxMax = {center.x + extents.x, center.y + extents.y, center.z + extents.z, 0.f},
+            };
+            visible.push_back(&m);
+        }
+        p.dynamicCount = static_cast<unsigned>(visible.size());
         paramsCB->Update(&p, sizeof(p));
     }
 
@@ -381,12 +398,17 @@ namespace val_cg {
         cmd->DispatchThreads(3 * LIST_ARGS, 1, 1, 3 * LIST_ARGS, 1, 1);
 
         cmd->SetComputeShader(dev->CreateShader(VOXELIZE_SHADER, "VoxelizeDynamic", CS));
-        cmd->SetBufferSRV(CS, 0, dynamicModel->VertexBuffer());
-        cmd->SetBufferSRV(CS, 1, dynamicModel->IndexBuffer());
         cmd->SetComputeUAV(0, dragonState);
         cmd->SetComputeUAV(1, dragonList);
         cmd->SetComputeUAV(2, listArgs);
-        cmd->DispatchThreads(dynamicModel->IndexCount() / 3, 1, 1, 64, 1, 1);
+        for (unsigned i = 0; i < visible.size(); i++)
+        {
+            const auto* model = visible[i]->model;
+            dispatchCB->Update(&i, sizeof(i));
+            cmd->SetBufferSRV(CS, 0, model->VertexBuffer());
+            cmd->SetBufferSRV(CS, 1, model->IndexBuffer());
+            cmd->DispatchThreads(model->IndexCount() / 3, 1, 1, 64, 1, 1);
+        }
         cmd->UnbindComputeUAVs(0, 3);
     }
 

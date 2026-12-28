@@ -61,13 +61,13 @@ static float3 Reference(float3 worldPos, float3 normal, uint2 px, constant GIPar
             sum += Sky(dir, p);
             continue;
         }
-        const bool   isDynamic = hit.instance_id == DYNAMIC_ID;
-        const float3 n   = isDynamic ? DynamicNormal(hit.primitive_data, p) : StaticNormal(hit.primitive_data, dir);
+        const bool   isDynamic = hit.instance_id > 0;
+        const float3 n   = isDynamic ? DynamicNormal(hit.primitive_data, p.dynamics[hit.instance_id - 1]) : StaticNormal(hit.primitive_data, dir);
         const float  sun = dot(n, p.sunDir.xyz);
         const float3 pos = r.origin + dir * hit.distance;
         if (sun <= 0 || any.intersect(ray(pos + n * 0.02f, p.sunDir.xyz), tlas, MASK_ALL).type != intersection_type::none) continue;
         if (isDynamic) {
-            sum += p.dynamicColor.rgb * p.sunColor.rgb * sun;
+            sum += p.dynamics[hit.instance_id - 1].color.rgb * p.sunColor.rgb * sun;
             continue;
         }
         const uint voxel = staticIndex[VoxelIndex(uint3(VoxelAt(pos, p)), p)];
@@ -83,6 +83,19 @@ static bool IsDragon(int3 voxel, constant GIParams& p, const device uint* dragon
         if (!InGrid(v, p) || (dragonState[VoxelIndex(uint3(v), p)] & ~LIT) != p.frame) return false;
     }
     return true;
+}
+
+// Colour of the object in a voxel. Voxels don't store it, so take the box with the nearest centre.
+static float3 DragonColor(int3 voxel, constant GIParams& p) {
+    const float3 pos = p.grid.xyz + (float3(voxel) + 0.5f) * p.grid.w;
+    float3 color = 0;
+    float  nearest = INFINITY;
+    for (uint i = 0; i < p.dynamicCount; i++) {
+        const float3 lo = p.dynamics[i].boxMin.xyz, hi = p.dynamics[i].boxMax.xyz;
+        const float  d  = length((pos - 0.5f * (lo + hi)) / (hi - lo));
+        if (d < nearest) { nearest = d; color = p.dynamics[i].color.rgb; }
+    }
+    return color;
 }
 
 // 12 and 13: the voxels themselves as cubes, found by walking through the grid from the camera.
@@ -107,7 +120,7 @@ static float3 CubeView(float3 dir, constant GIParams& p, const device uint* stat
         const bool dragon = IsDragon(voxel, p, dragonState);
         if (t > 0 && (dragon || number != EMPTY)) {   // t = 0: the camera is inside this voxel
             const uint   face  = axis * 2 + (step[axis] > 0);
-            const float3 color = dragon ? p.dynamicColor.rgb : unpack_unorm10a2_to_float(voxelColors[number]).rgb;
+            const float3 color = dragon ? DragonColor(voxel, p) : unpack_unorm10a2_to_float(voxelColors[number]).rgb;
             if (p.debugView == 12) return color * (axis == 1 ? 1.f : axis == 0 ? 0.7f : 0.5f);   // so that the faces differ
             const bool   lit = dragon ? (dragonState[index] & LIT) != 0 : light[number] != 0;
             const uint3  at(voxel.x, voxel.y, voxel.z + face * p.gridSize);
@@ -193,7 +206,7 @@ fragment float4 DebugPS(float4 pos [[position]],
     const auto hit = tracer.intersect(r, tlas, MASK_ALL);
     const bool found = hit.type == intersection_type::triangle;
     if (depth == 1 || !found) return float4(found, 0, depth < 1, 1);   // red: only the ray hit, blue: only the raster
-    const float3 base = float3(0, hit.instance_id == 1 ? 0.15f : 0, 0);   // dark green: the dragon
+    const float3 base = float3(0, hit.instance_id > 0 ? 0.15f : 0, 0);   // dark green: the dragon
 
     // 1: ray distance against depth buffer. Black = equal, red = ray is nearer, blue = farther, full colour from 1%.
     if (p.debugView == 1) {

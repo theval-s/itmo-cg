@@ -6,7 +6,7 @@
 namespace val_cg {
     class Game;
     class SceneComponent;
-    class LitModelComponent;
+    class MovingModelComponent;
     class LitMeshComponent;
     class DirectionalLightComponent;
 
@@ -14,7 +14,8 @@ namespace val_cg {
     // Owns every GI resource and pass, and the final lighting pass that uses the result.
     class VoxelGI {
     public:
-        VoxelGI(Game* game, SceneComponent* scene, LitModelComponent* dynamicModel, DirectionalLightComponent* sun);
+        static constexpr unsigned MAX_DYNAMIC = 8;   // moving objects, same in common.h
+        VoxelGI(Game* game, SceneComponent* scene, std::vector<MovingModelComponent*> movers, DirectionalLightComponent* sun);
 
         void Initialize();
         // Every frame, after the G-buffer: light that arrives at the visible voxels.
@@ -34,7 +35,12 @@ namespace val_cg {
         unsigned raysPerFrame = 32;   // VAL_GI_RAYS: rays per voxel face and frame, 128 (all), 64, 32 or 16
 
     private:
-        // Mirrors GIParams in shaders/metal/voxrtgi/common.h.
+        // Mirror DynamicObject and GIParams in shaders/metal/voxrtgi/common.h.
+        struct DynamicObject {
+            math::Matrix world;
+            math::Float4 color;
+            math::Float4 boxMin, boxMax;
+        };
         struct Params {
             math::Matrix invViewProj;
             math::Matrix view;
@@ -57,12 +63,10 @@ namespace val_cg {
             unsigned     giOff;
             unsigned     whiteTest;
             unsigned     skyLight;
-            math::Matrix dynamicWorld;
-            math::Float4 dynamicColor;
             unsigned     raysPerFrame;
-            unsigned     padding[3];
-            math::Float4 boxMin;       // around the dragon
-            math::Float4 boxMax;
+            unsigned     dynamicCount;
+            unsigned     padding[2];
+            DynamicObject dynamics[MAX_DYNAMIC];
         };
         void UpdateParams();
         rhi::GpuBuffer* CreateGpuBuffer(size_t count, unsigned stride);   // GPU-only, zeroed
@@ -70,7 +74,7 @@ namespace val_cg {
         void VoxelizeStatic();   // occupied voxels and their colours
         void CacheStaticRays();
         rhi::GpuAccelerationStructure* CreateBLAS(const LitMeshComponent& mesh);
-        void BuildScene();   // TLAS with the dragon where it is now
+        void BuildScene();   // TLAS with the moving objects where they are now
         void CreateIrradiance();   // everything below "Rewritten every frame"
         void VoxelizeDynamic();   // lists the voxels in and around the dragon
         void FindLitVoxels();
@@ -84,7 +88,6 @@ namespace val_cg {
 
         Game*                      game;
         SceneComponent*            scene;
-        LitModelComponent*         dynamicModel;
         DirectionalLightComponent* sun;
 
         rhi::GpuBuffer*   paramsCB     = nullptr;
@@ -92,9 +95,15 @@ namespace val_cg {
         rhi::GpuPipeline* debugPipe    = nullptr;
 
         rhi::GpuAccelerationStructure* staticBLAS  = nullptr;
-        rhi::GpuAccelerationStructure* dynamicBLAS = nullptr;
         rhi::GpuAccelerationStructure* tlas        = nullptr;
-        math::BoundingBox              dynamicBox;   // around the dragon, without its world matrix
+        // Moving objects. "Dragon" in the names below means all visible ones: they share their voxels and lists.
+        struct Mover {
+            MovingModelComponent*          model;
+            rhi::GpuAccelerationStructure* blas = nullptr;   // one for all that share a mesh
+            math::BoundingBox              box;              // without the world matrix
+        };
+        std::vector<Mover>        movers;
+        std::vector<const Mover*> visible;   // in this frame. instance_id - 1 in the shaders
 
         // ---- Static voxels: a cube of gridSize^3, V of them occupied ----
         static constexpr unsigned FACES = 6, RAYS = 128;   // RAYS: same in common.h

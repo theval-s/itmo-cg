@@ -113,7 +113,9 @@ kernel void AverageColors(const device float4* sums   [[buffer(8)]],
 // touches the bigger box if it touches one of the 27 voxels around it.
 constant float NEIGHBOURS = 1;   // in voxels
 
+// One dispatch per object.
 kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
+                            constant uint&             object    [[buffer(1)]],
                             const device Vertex*       vertices  [[buffer(8)]],
                             const device packed_uint3* triangles [[buffer(9)]],
                             device atomic_uint*        state     [[buffer(16)]],   // dragonState
@@ -121,9 +123,10 @@ kernel void VoxelizeDynamic(constant GIParams& p               [[buffer(0)]],
                             device atomic_uint*        args      [[buffer(18)]],
                             uint id [[thread_position_in_grid]]) {
     const uint3 t = triangles[id];
-    const float3 a = (float4(vertices[t.x].position, 1) * p.dynamicWorld).xyz;
-    const float3 b = (float4(vertices[t.y].position, 1) * p.dynamicWorld).xyz;
-    const float3 c = (float4(vertices[t.z].position, 1) * p.dynamicWorld).xyz;
+    constant float4x4& world = p.dynamics[object].world;
+    const float3 a = (float4(vertices[t.x].position, 1) * world).xyz;
+    const float3 b = (float4(vertices[t.y].position, 1) * world).xyz;
+    const float3 c = (float4(vertices[t.z].position, 1) * world).xyz;
     const GridTriangle tri = MakeTriangle(a, b, c, NEIGHBOURS, p);
     for (uint z = tri.lo.z; z <= tri.hi.z; z++)
         for (uint y = tri.lo.y; y <= tri.hi.y; y++)

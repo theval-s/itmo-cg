@@ -10,8 +10,25 @@ namespace val_cg {
         , from(from), to(to), color(color), yaw(yaw), secondsPerPass(secondsPerPass)
     {}
 
+    MovingModelComponent* MovingModelComponent::Copy(Vector3 from, Vector3 to, float yaw, float scale, Float3 color) const {
+        auto* copy = new MovingModelComponent(*this);
+        copy->original = this;
+        copy->from     = from;
+        copy->to       = to;
+        copy->yaw      = yaw;
+        copy->scaleVal = scale;
+        copy->color    = color;
+        return copy;
+    }
+
     void MovingModelComponent::Initialize() {
-        LitModelComponent::Initialize();
+        if (original)
+        {
+            vb = original->vb;
+            ib = original->ib;
+            cbData = original->cbData;
+        }
+        else LitModelComponent::Initialize();
         cbData.matDiffuse = {color.x, color.y, color.z, 0.f};
         Update(0.f);
     }
@@ -23,5 +40,13 @@ namespace val_cg {
         worldPos    = Vector3::Lerp(from, to, t * t * (3.f - 2.f * t));   // slow down at the ends
         worldMatrix = Matrix::CreateScale(scaleVal) * Matrix::CreateRotationY(yaw) * Matrix::CreateTranslation(worldPos);
         MeshComponent::Update(deltaTime);
+    }
+
+    void MovingModelComponent::DrawDepth(rhi::CommandList* cmd) {
+        if (visible) LitModelComponent::DrawDepth(cmd);
+    }
+
+    void MovingModelComponent::DrawDeferred(rhi::CommandList* cmd, rhi::GpuBuffer* gbufferCB) {
+        if (visible) LitModelComponent::DrawDeferred(cmd, gbufferCB);
     }
 }
